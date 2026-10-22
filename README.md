@@ -39,7 +39,7 @@ The configuration is the `build` block in `package.json`; `build/installer.nsh` 
 
 Click the tray icon (the white gear near the clock) to open the **settings window**. It has every option below plus a scene gallery with previews, and it also opens when you start Machina while it is already running, from the "Machina Settings" Start Menu entry, or with `--settings`. Right-click the tray icon for the quick menu:
 
-- **Scene**: which character and world to show (every folder in `src/renderer/scenes/`)
+- **Scene**: which character and world to show (every folder in `src/renderer/scenes/`, then the wallpapers you added), and **Add wallpaper…**
 - **Colors**: the color palettes of the current scene
 - **Quality**: Ultra / High / Balanced / Battery saver
 - **Frame rate**: 30 / 60 / 120 fps
@@ -75,12 +75,22 @@ Pause and resume from the menu or the settings window. Your choices are saved to
 | Scenes, one folder each (`scene.json` + `index.js`) | `src/renderer/scenes/<id>/` |
 | Machina: procedural robot model and animation (no 3D assets) | `src/renderer/scenes/machina/robot.js` |
 | Bloom, lens fringing, scanlines, grain | `src/renderer/post.js` |
+| Wallpapers people add: library, imports (files, folders, `.machina`, Wallpaper Engine, Lively) | `src/main/library.js` |
+| `machina://` serving for the windows, sandboxed `machina-web://` origin for web wallpapers | `src/main/protocol.js` |
+| Players for added videos, pictures, web wallpapers and singing portraits, and their light show | `src/renderer/kinds/` |
+| Previews and colors of added wallpapers | `src/probe/` |
 
 The app captures audio with its own helper because Chromium's built-in loopback capture fails on some output devices, for example 7.1 USB headsets (`AUDCLNT_E_UNSUPPORTED_FORMAT`). The helper is compiled with the C# compiler that ships with Windows, so no extra SDK is needed.
 
+## Adding wallpapers
+
+The **Add wallpaper** card at the end of the scene gallery (or dropping files on the settings window, or double-clicking a `.machina` file) adds wallpapers from anywhere: videos, pictures and animated GIFs, web wallpapers (including Wallpaper Engine and Lively web wallpapers), singing portraits made from a few pictures of a character, and `.machina` packages with 3D scenes by other developers. Videos, pictures and portraits get Machina's light show over them (spectrum halo, sparks, glow on every kick), at the level picked under **Scene → Wallpaper**. Everything added runs offline in a sandbox.
+
+[docs/WALLPAPERS.md](docs/WALLPAPERS.md) is the guide for people making wallpapers: every format, the web wallpaper audio API, live editing, and `npm run pack:wallpaper -- <folder>` to make a `.machina` file to share or sell.
+
 ## Adding a scene
 
-Create `src/renderer/scenes/<id>/` with a `scene.json` manifest and an `index.js` that exports `createScene(ctx)`. The contract, the required features checklist and the snapshot workflow are in [docs/SCENES.md](docs/SCENES.md). New folders appear in the tray under **Scene → Rescan scenes**. A scene that fails to load falls back to Machina automatically.
+Create `src/renderer/scenes/<id>/` with a `scene.json` manifest and an `index.js` that exports `createScene(ctx)`. The contract, the required features checklist and the snapshot workflow are in [docs/SCENES.md](docs/SCENES.md). New folders appear in the tray under **Scene → Rescan scenes**. A scene that fails to load falls back to Machina automatically. To share a scene without the source tree, pack its folder into a `.machina` file ([docs/WALLPAPERS.md](docs/WALLPAPERS.md)).
 
 ## Troubleshooting
 

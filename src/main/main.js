@@ -1,9 +1,14 @@
 'use strict';
 
-const { app, BrowserWindow, Tray, Menu, screen, session, desktopCapturer, ipcMain, nativeImage, powerMonitor, shell: electronShell } = require('electron');
+const { app, BrowserWindow, Tray, Menu, screen, session, desktopCapturer, ipcMain, nativeImage, powerMonitor, dialog, shell: electronShell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const { registerSchemes, handleProtocols } = require('./protocol');
+const { Library, ImportError, VIDEO, IMAGE, ARCHIVE } = require('./library');
+
+// Everything the windows load comes through machina:// (see protocol.js); must be set up before ready.
+registerSchemes();
 
 const args = process.argv.slice(1);
 const flag = (name) => args.some((a) => a === `--${name}` || a.startsWith(`--${name}=`));
@@ -22,6 +27,10 @@ const WINDOWED = flag('window') || !!SNAPSHOT || process.platform !== 'win32';
 const DEMO = flag('demo') || !!SNAPSHOT;
 // Windows starts Machina at sign-in with --autostart (see loginItemOptions): the wallpaper only, no windows.
 const AUTOSTART = flag('autostart');
+
+// Wallpapers people add live in the real profile; snapshot runs read them from there too.
+// MACHINA_LIBRARY points somewhere else (tests).
+const LIBRARY_DIR = process.env.MACHINA_LIBRARY || path.join(app.getPath('userData'), 'wallpapers');
 
 // Snapshot runs are throwaway and may run several at once next to the live wallpaper: give each its
 // own profile (no cache lock fights, default settings).
@@ -51,6 +60,7 @@ const ROOT = path.join(__dirname, '..', '..');
 // The .ico carries every size from 16 px up (tray sizes show the gear alone), so Windows picks a sharp
 // one for each display scale instead of shrinking the 256 px PNG.
 const APP_ICON = path.join(ROOT, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
+const appUrl = (rel) => `machina://app/${rel}`;
 
 // ---------------------------------------------------------------- settings
 
@@ -66,7 +76,13 @@ const DEFAULTS = {
   paused: false,
   allowSleep: true, // the character falls asleep (standby) after a stretch of silence
   sleepAfter: 20, // seconds of silence before standby
+  wallpaperOptions: {}, // per added wallpaper: { effects, fit, props }
 };
+
+// Options of added wallpapers. `effects`: how much of Machina's light show plays over a video, picture or
+// portrait. `fit`: fill the screen (crop) or show the whole picture. `props`: a web wallpaper's settings.
+const WALLPAPER_OPTION_DEFAULTS = { effects: 'subtle', fit: 'cover' };
+const optionsFor = (id) => ({ ...WALLPAPER_OPTION_DEFAULTS, ...((settings.wallpaperOptions || {})[id] || {}) });
 
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 let settings = { ...DEFAULTS };
@@ -88,43 +104,54 @@ function loadSettings() {
 
 const SCENES_DIR = path.join(ROOT, 'src', 'renderer', 'scenes');
 let scenes = new Map();
+let builtinIds = new Set();
+const library = new Library({ dir: LIBRARY_DIR, reserved: () => builtinIds, log: (msg) => console.log(msg) });
 
-// Every folder in src/renderer/scenes with a valid scene.json is a selectable scene.
+// Every folder in src/renderer/scenes with a valid scene.json is a selectable scene, followed by the
+// wallpapers people added (src/main/library.js).
 function scanScenes() {
   const found = new Map();
+  builtinIds = new Set();
   for (const dir of fs.readdirSync(SCENES_DIR, { withFileTypes: true })) {
     if (!dir.isDirectory()) continue;
+    builtinIds.add(dir.name);
     const file = path.join(SCENES_DIR, dir.name, 'scene.json');
     try {
       const meta = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (!meta.id || meta.id !== dir.name || !Array.isArray(meta.palettes) || !meta.palettes.length) throw new Error('needs id (= folder name) and palettes');
       if (!fs.existsSync(path.join(SCENES_DIR, dir.name, 'index.js'))) throw new Error('missing index.js');
       if (meta.hidden && !SCENE_FLAG) continue;
-      found.set(meta.id, meta);
+      found.set(meta.id, { ...meta, type: 'scene' });
     } catch (err) {
       if (fs.existsSync(file) || process.env.MACHINA_DEBUG) console.error(`[machina] skipping scene "${dir.name}": ${err.message}`);
     }
   }
   const ordered = [...found.values()].sort((a, b) => (a.id === 'machina' ? -1 : b.id === 'machina' ? 1 : a.name.localeCompare(b.name)));
-  scenes = new Map(ordered.map((m) => [m.id, m]));
+  const added = library.scan().filter((m) => !found.has(m.id)).sort((a, b) => a.name.localeCompare(b.name));
+  scenes = new Map([...ordered, ...added].map((m) => [m.id, m]));
+  watchLiveFolders();
 }
 
-const currentScene = () => scenes.get(SCENE_FLAG) || scenes.get(settings.scene) || scenes.get('machina');
+const usable = (m) => m && m.type !== 'broken';
+const currentScene = () => [SCENE_FLAG, settings.scene, 'machina'].map((id) => scenes.get(id)).find(usable);
 
 function currentPalette(meta = currentScene()) {
   const id = (meta.id === currentScene().id && PALETTE_FLAG) || settings.palettes[meta.id] || meta.defaultPalette;
   return meta.palettes.find((p) => p.id === id) || meta.palettes[0];
 }
 
-function rendererSettings() {
-  const meta = currentScene();
+// What the wallpaper page gets (an added scene's code runs there): no folder paths.
+const pageMeta = (m) => m && { ...m, dir: undefined };
+
+function rendererSettings(meta = currentScene()) {
   return {
     ...settings,
     covered: covered || locked,
     nativeAudio: !!(loopback && loopback.proc),
-    sceneMeta: meta,
+    sceneMeta: pageMeta(meta),
     palette: currentPalette(meta),
-    fallbackMeta: scenes.get('machina'),
+    fallbackMeta: pageMeta(scenes.get('machina')),
+    wallpaperOptions: optionsFor(meta.id),
   };
 }
 
@@ -214,7 +241,7 @@ function createWindow() {
     // Windows clamps new windows to the screen; an offscreen snapshot may be any size (--size).
     win.setContentSize(SNAPSHOT_SIZE[0], SNAPSHOT_SIZE[1]);
   }
-  win.loadFile(path.join(ROOT, 'src', 'renderer', 'index.html'), { hash: flagValue('view') || '' });
+  win.loadURL(appUrl(`src/renderer/index.html#${flagValue('view') || ''}`));
 
   win.webContents.on('console-message', (event) => {
     if (event.level === 'error' || event.level === 'warning' || process.env.MACHINA_DEBUG) {
@@ -320,10 +347,14 @@ function startNativeLoopback() {
   return loopback.start();
 }
 
+const fromApp = (url) => String(url || '').startsWith('machina://app');
+
 function enableLoopbackCapture() {
   // getDisplayMedia() in the renderer resolves to the primary screen plus WASAPI loopback audio,
-  // i.e. everything the speakers play. No picker, no prompt.
-  session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+  // i.e. everything the speakers play. No picker, no prompt. Only Machina's own pages get it, never a
+  // web wallpaper's frame.
+  session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
+    if (!fromApp(request.securityOrigin) || !wallpaperFrame(request.frame) || (loopback && loopback.proc)) return callback({});
     try {
       const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
       callback({ video: sources[0], audio: 'loopback' });
@@ -332,7 +363,35 @@ function enableLoopbackCapture() {
       callback({});
     }
   });
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'media' || permission === 'display-capture'));
+  // getDisplayMedia asks for "media" with no device types; the camera and microphone ask for
+  // "video"/"audio" and are always refused (Machina never uses them).
+  session.defaultSession.setPermissionRequestHandler((wc, permission, cb, details) =>
+    cb((permission === 'media' || permission === 'display-capture') && !(details.mediaTypes || []).length
+      && fromApp(details.requestingUrl) && !!win && wc === win.webContents && details.isMainFrame !== false));
+}
+
+// The wallpaper page itself, not a frame inside it or a thumbnail render.
+function wallpaperFrame(frame) {
+  const main = win && !win.isDestroyed() && win.webContents.mainFrame;
+  return !!(frame && main && frame.processId === main.processId && frame.routingId === main.routingId);
+}
+
+// Wallpapers people add run offline: no request leaves the machine, no window opens, no page navigates
+// away, and only machina-web:// frames (sandboxed web wallpapers) may load inside a page.
+function lockDown() {
+  session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*', 'ftp://*/*'] }, (_d, cb) => cb({ cancel: true }));
+  // Everything else that could open a socket (WebRTC relays over TCP, host lookups) goes to a proxy
+  // that isn't there. machina:// pages are served in-process and don't use it.
+  session.defaultSession.setProxy({ proxyRules: 'socks5://127.0.0.1:9', proxyBypassRules: '<-loopback>' }).catch((err) => console.error('[machina] proxy:', err.message));
+  app.on('web-contents-created', (_e, contents) => {
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    contents.on('will-attach-webview', (e) => e.preventDefault());
+    contents.on('will-frame-navigate', (e) => {
+      const ok = e.isMainFrame ? fromApp(e.url) || e.url.startsWith('devtools://') : /^(machina-web:|about:(blank|srcdoc))/.test(e.url);
+      if (!ok) e.preventDefault();
+    });
+    contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+  });
 }
 
 // ---------------------------------------------------------------- tray
@@ -359,9 +418,13 @@ function rebuildTray() {
     { label: settings.paused ? 'Resume' : 'Pause', click: () => setSetting('paused', !settings.paused) },
     {
       label: 'Scene',
-      submenu: [...scenes.values()].map((m) => ({
+      submenu: [...scenes.values()].filter(usable).map((m) => ({
         label: m.name, type: 'radio', checked: m.id === meta.id, click: () => setSetting('scene', m.id),
-      })).concat([{ type: 'separator' }, { label: 'Rescan scenes', click: () => { scanScenes(); rebuildTray(); notifySettingsWindow(); } }]),
+      })).concat([
+        { type: 'separator' },
+        { label: 'Add wallpaper…', click: () => pickAndImport('files') },
+        { label: 'Rescan scenes', click: () => { scanScenes(); rebuildTray(); notifySettingsWindow(); } },
+      ]),
     },
     {
       label: 'Colors',
@@ -453,7 +516,10 @@ function openSettings(snapshot = false) {
     },
   });
   settingsWin.setMenu(null);
-  settingsWin.loadFile(path.join(ROOT, 'src', 'settings', 'index.html'), { hash: snapshot ? flagValue('view') || '' : '' });
+  settingsWin.webContents.on('console-message', (event) => {
+    if (event.level === 'error' || process.env.MACHINA_DEBUG) console.log(`[settings:${event.level}] ${event.message}`);
+  });
+  settingsWin.loadURL(appUrl(`src/settings/index.html#${snapshot ? flagValue('view') || '' : ''}`));
   if (snapshot) {
     settingsWin.webContents.once('did-finish-load', () => setTimeout(async () => {
       const image = await settingsWin.webContents.capturePage();
@@ -465,6 +531,9 @@ function openSettings(snapshot = false) {
     return;
   }
   settingsWin.once('ready-to-show', () => settingsWin && settingsWin.show());
+  settingsWin.webContents.on('did-finish-load', () => {
+    for (const t of pendingToasts.splice(0)) settingsWin.webContents.send('settings:toast', t);
+  });
   settingsWin.on('closed', () => { settingsWin = null; });
 }
 
@@ -478,13 +547,32 @@ function settingsState() {
       id: m.id,
       name: m.name,
       description: m.description || '',
+      type: m.type,
+      added: !!m.library,
+      live: !!m.live,
+      author: m.author || '',
+      broken: m.broken || '',
       palettes: m.palettes.map((p) => ({ id: p.id, name: p.name || p.id, primary: p.primary, secondary: p.secondary, accent: p.accent })),
-      thumb: fs.existsSync(path.join(SCENES_DIR, m.id, 'thumb.jpg')),
+      // Previews of added wallpapers can change; the stamp makes the window fetch the new one.
+      thumb: (m.library ? m.thumb : fs.existsSync(path.join(SCENES_DIR, m.id, 'thumb.jpg')))
+        ? appUrl(`src/renderer/scenes/${encodeURIComponent(m.id)}/thumb.jpg${m.library ? `?v=${thumbStamp(m)}` : ''}`) : '',
+      options: m.library ? optionsFor(m.id) : null,
+      properties: m.type === 'web' ? m.properties || null : null,
+      hasBackground: m.type === 'portrait' ? !!(m.layers && m.layers.background) : undefined,
     })),
+    importing,
     startup: startupOn(),
     audio: loopback && loopback.proc ? 'system audio' : 'browser capture',
     version: app.getVersion(),
   };
+}
+
+function thumbStamp(meta) {
+  try {
+    return Math.round(fs.statSync(path.join(meta.dir, 'thumb.jpg')).mtimeMs);
+  } catch {
+    return 0;
+  }
 }
 
 function notifySettingsWindow() {
@@ -514,13 +602,13 @@ const SETTING_RULES = {
 ipcMain.handle('settings:state', () => settingsState());
 ipcMain.handle('settings:set', (_e, key, value) => {
   if (key === 'scene') {
-    if (scenes.has(value)) setSetting('scene', value);
+    if (usable(scenes.get(value))) setSetting('scene', value);
   } else if (key === 'palette') {
     const meta = currentScene();
     if (meta.palettes.some((p) => p.id === value)) setPalette(meta.id, value);
   } else if (key === 'startup') {
     setStartup(value);
-  } else if (SETTING_RULES[key] && SETTING_RULES[key](value)) {
+  } else if (Object.hasOwn(SETTING_RULES, key) && SETTING_RULES[key](value)) {
     setSetting(key, value);
   }
   return settingsState();
@@ -529,15 +617,310 @@ ipcMain.handle('settings:action', (_e, name) => {
   if (name === 'reload' && win && !win.isDestroyed()) win.reload();
   else if (name === 'rescan') { scanScenes(); rebuildTray(); }
   else if (name === 'folder') electronShell.openPath(path.dirname(settingsFile()));
+  else if (name === 'library') { fs.mkdirSync(LIBRARY_DIR, { recursive: true }); electronShell.openPath(LIBRARY_DIR); }
+  else if (name === 'guide') electronShell.openPath(path.join(app.isPackaged ? process.resourcesPath : ROOT, 'docs', 'WALLPAPERS.md'));
   else if (name === 'quit') app.quit();
   return settingsState();
 });
 
+// Added wallpapers: pick files or a folder, drop them on the window, build a portrait, link a folder
+// live, remove one, and change its options.
+ipcMain.handle('settings:import', async (_e, mode) => {
+  if (mode === 'live') await pickLiveFolder();
+  else await pickAndImport(mode === 'folder' ? 'folder' : 'files');
+  return settingsState();
+});
+ipcMain.handle('settings:import-paths', async (_e, paths) => {
+  if (Array.isArray(paths)) await importPaths(paths.filter((p) => typeof p === 'string'));
+  return settingsState();
+});
+ipcMain.handle('settings:pick-picture', async (_e, video) => {
+  const r = await dialog.showOpenDialog(settingsWin, {
+    title: 'Choose a picture',
+    properties: ['openFile'],
+    filters: [{ name: video ? 'Pictures and videos' : 'Pictures', extensions: [...IMAGE, ...(video ? VIDEO : [])].map((e) => e.slice(1)) }],
+  });
+  return r.canceled ? null : r.filePaths[0];
+});
+ipcMain.handle('settings:portrait', async (_e, name, files) => {
+  await runImport(() => library.createPortrait(String(name || ''), files || {}));
+  return settingsState();
+});
+ipcMain.handle('settings:remove', async (_e, id) => {
+  const m = scenes.get(id);
+  if (!m || !m.library) return settingsState();
+  const ok = await dialog.showMessageBox(settingsWin, {
+    type: 'question', buttons: [m.live ? 'Unlink' : 'Remove', 'Cancel'], defaultId: 0, cancelId: 1, noLink: true,
+    message: m.live ? `Unlink "${m.name}"?` : `Remove "${m.name}"?`,
+    detail: m.live ? 'Its folder stays where it is.' : 'Its files go to the Recycle Bin.',
+  });
+  if (ok.response !== 0) return settingsState();
+  try {
+    await library.remove(id, (dir) => electronShell.trashItem(dir));
+  } catch (err) {
+    toast(`Couldn't remove "${m.name}": ${err.message}`, 'error');
+  }
+  if (settings.wallpaperOptions && settings.wallpaperOptions[id]) {
+    const { [id]: _gone, ...rest } = settings.wallpaperOptions;
+    settings.wallpaperOptions = rest;
+  }
+  scanScenes();
+  if (settings.scene === id) setSetting('scene', 'machina');
+  else { saveSettings(); rebuildTray(); notifySettingsWindow(); }
+  return settingsState();
+});
+ipcMain.handle('settings:reveal', (_e, id) => {
+  const m = scenes.get(id);
+  if (m && m.library) electronShell.openPath(m.dir);
+  return settingsState();
+});
+const OPTION_RULES = {
+  effects: (v) => ['off', 'subtle', 'full'].includes(v),
+  fit: (v) => ['cover', 'contain'].includes(v),
+  props: (v) => v && typeof v === 'object' && !Array.isArray(v) && JSON.stringify(v).length < 20000,
+};
+ipcMain.handle('settings:option', (_e, id, key, value) => {
+  const m = scenes.get(id);
+  if (m && m.library && Object.hasOwn(OPTION_RULES, key) && OPTION_RULES[key](value)) {
+    const all = settings.wallpaperOptions || {};
+    setSetting('wallpaperOptions', { ...all, [id]: { ...(all[id] || {}), [key]: value } });
+  }
+  return settingsState();
+});
+
+// ---------------------------------------------------------------- added wallpapers
+
+let importing = 0; // imports in progress (the settings window shows it)
+let pendingToasts = [];
+
+const IMPORT_FILTERS = [
+  { name: 'Wallpapers', extensions: [...ARCHIVE, ...VIDEO, ...IMAGE].map((e) => e.slice(1)) },
+  { name: 'Machina packages', extensions: [...ARCHIVE].map((e) => e.slice(1)) },
+  { name: 'Videos', extensions: [...VIDEO].map((e) => e.slice(1)) },
+  { name: 'Pictures', extensions: [...IMAGE].map((e) => e.slice(1)) },
+];
+
+const dialogParent = () => (settingsWin && !settingsWin.isDestroyed() ? settingsWin : null);
+// Dialogs sit on the settings window when it is open (the tray can ask without it).
+const ask = (fn, options) => (dialogParent() ? fn(dialogParent(), options) : fn(options));
+
+// A message in the settings window: "Added …" or why something couldn't be added.
+// quiet: never a dialog (the message waits for the settings window).
+function toast(message, kind = 'ok', { quiet = false } = {}) {
+  if (SNAPSHOT) return console.log(`[machina] ${kind}: ${message}`);
+  if (settingsWin && !settingsWin.isDestroyed() && !settingsWin.webContents.isLoading()) settingsWin.webContents.send('settings:toast', { message, kind });
+  else if (!settingsWin && kind === 'error' && !quiet) dialog.showMessageBox({ type: 'error', title: 'Machina', message: "Couldn't add the wallpaper", detail: message });
+  else pendingToasts.push({ message, kind });
+}
+
+async function pickAndImport(mode) {
+  const r = await ask(dialog.showOpenDialog, mode === 'folder'
+    ? { title: 'Add a wallpaper folder', properties: ['openDirectory'] }
+    : { title: 'Add wallpapers', properties: ['openFile', 'multiSelections'], filters: IMPORT_FILTERS });
+  if (!r.canceled) await importPaths(r.filePaths);
+}
+
+async function pickLiveFolder() {
+  const r = await ask(dialog.showOpenDialog, { title: 'Choose the wallpaper folder you are working on', properties: ['openDirectory'] });
+  if (!r.canceled) await runImport(async () => library.link(r.filePaths[0]));
+}
+
+async function importPaths(paths) {
+  for (const p of paths) await runImport(() => library.add(p, { confirm: confirmCode }));
+}
+
+// Code runs inside Machina, so a scene package asks before it is added.
+async function confirmCode(draft) {
+  const r = await ask(dialog.showMessageBox, {
+    type: 'warning', buttons: ['Add it', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true, title: 'Machina',
+    message: `"${draft.name}" contains code`,
+    detail: `It was made by ${draft.author || 'an unknown author'} and runs inside Machina to draw the wallpaper. `
+      + "Machina keeps it offline and away from your camera and microphone, but only add wallpapers from people you trust.",
+  });
+  return r.response === 0;
+}
+
+// Runs one import and reports it: a message in the settings window, the new wallpaper on the desktop
+// right away, then its preview and colors made in the background.
+async function runImport(job) {
+  importing++;
+  notifySettingsWindow();
+  let result = null;
+  try {
+    result = await job();
+  } catch (err) {
+    if (!(err instanceof ImportError)) console.error('[machina] import failed:', err);
+    if (err.message) toast(err instanceof ImportError ? err.message : `Couldn't add it: ${err.message}`, 'error');
+  } finally {
+    importing--;
+  }
+  scanScenes();
+  if (result) {
+    if (!settingsWin) openSettings();
+    toast(`Added "${result.name}".`, 'ok');
+    setSetting('scene', result.id);
+    if (!result.live) makePreview(result).then(() => { scanScenes(); broadcast('settings', rendererSettings()); rebuildTray(); notifySettingsWindow(); });
+  } else {
+    rebuildTray();
+    notifySettingsWindow();
+  }
+  return result;
+}
+
+// thumb.jpg and the "From the wallpaper" colors of a newly added wallpaper.
+// Pictures from added wallpapers are only ever decoded in the sandboxed probe page, never in this
+// process: it hands back a finished 640×360 JPEG, which is saved as it is.
+async function makePreview({ id, preview }) {
+  const meta = scenes.get(id);
+  if (!usable(meta)) return;
+  const thumb = path.join(meta.dir, 'thumb.jpg');
+  const save = (dataUrl) => {
+    const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl || '');
+    if (m && !fs.existsSync(thumb)) fs.writeFileSync(thumb, Buffer.from(m[1], 'base64'));
+  };
+  try {
+    const media = ['video', 'image', 'portrait'].includes(meta.type);
+    if (!media && preview) save((await probe({ ...meta, type: 'image', media: preview })).thumb);
+    if (media) {
+      const r = await probe(meta);
+      if (r.error) console.error(`[machina] preview of ${id}: ${r.error}`);
+      save(r.thumb);
+      if (r.colors) {
+        library.update(id, {
+          palettes: [{ id: 'auto', name: 'From the wallpaper', ...r.colors }, ...meta.palettes.filter((p) => p.id !== 'auto')],
+          defaultPalette: 'auto',
+          size: r.width && r.height ? [r.width, r.height] : undefined,
+        });
+      }
+    } else if (!fs.existsSync(thumb)) {
+      await renderThumb(meta);
+    }
+  } catch (err) {
+    console.error(`[machina] preview of ${id} failed:`, err);
+  }
+}
+
+// Opens a video, picture or portrait in a hidden page (src/probe) for its first frame and colors.
+function probe(meta) {
+  return new Promise((resolve) => {
+    const w = new BrowserWindow({
+      show: false, width: 640, height: 360,
+      webPreferences: { offscreen: true, preload: path.join(__dirname, 'probe-preload.js'), sandbox: true, contextIsolation: true },
+    });
+    const job = { type: meta.type, media: meta.media, layers: meta.layers, base: appUrl(`src/renderer/scenes/${encodeURIComponent(meta.id)}/`) };
+    const done = (result) => {
+      clearTimeout(timer);
+      ipcMain.removeListener('probe:done', onDone);
+      if (!w.isDestroyed()) w.destroy();
+      resolve(result || {});
+    };
+    const onDone = (e, result) => { if (e.sender === w.webContents) done(result); };
+    const timer = setTimeout(() => done({ error: 'timed out' }), 20000);
+    ipcMain.on('probe:done', onDone);
+    w.loadURL(appUrl(`src/probe/probe.html#${encodeURIComponent(JSON.stringify(job))}`));
+  });
+}
+
+// Renders a scene or web wallpaper off-screen with the demo song, like scripts/snapshot.js, and keeps
+// a frame as its thumb.jpg.
+const thumbJobs = new Map(); // webContents id → { meta, window, finish }
+function renderThumb(meta) {
+  return new Promise((resolve) => {
+    const w = new BrowserWindow({
+      show: false, width: 1280, height: 720, useContentSize: true,
+      webPreferences: {
+        offscreen: true, preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, backgroundThrottling: false,
+        additionalArguments: ['--machina-demo=1', '--machina-snapshot=1', '--machina-at=3.4', '--machina-wallpaper=0'],
+      },
+    });
+    w.webContents.setFrameRate(60);
+    const id = w.webContents.id;
+    const finish = () => {
+      clearTimeout(timer);
+      thumbJobs.delete(id);
+      if (!w.isDestroyed()) w.destroy();
+      resolve();
+    };
+    const timer = setTimeout(finish, 30000);
+    thumbJobs.set(id, { meta, window: w, finish });
+    w.loadURL(appUrl('src/renderer/index.html#'));
+  });
+}
+
+// Live folders reload the wallpaper whenever one of their files changes.
+const liveWatchers = new Map(); // id → fs.FSWatcher
+function watchLiveFolders() {
+  if (SNAPSHOT) return;
+  const live = new Map([...scenes.values()].filter((m) => m.live).map((m) => [m.id, m.dir]));
+  for (const [id, w] of liveWatchers) if (live.get(id) !== w.dir) { w.close(); liveWatchers.delete(id); }
+  for (const [id, dir] of live) {
+    if (liveWatchers.has(id)) continue;
+    let timer = null;
+    try {
+      const watcher = fs.watch(dir, { recursive: true }, () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          scanScenes();
+          if (currentScene().id === id && win && !win.isDestroyed()) win.reload();
+          rebuildTray();
+          notifySettingsWindow();
+        }, 300);
+      });
+      watcher.on('error', (err) => {
+        console.error(`[machina] stopped watching ${dir}:`, err.message);
+        watcher.close();
+        liveWatchers.delete(id);
+        scanScenes();
+        rebuildTray();
+        notifySettingsWindow();
+      });
+      watcher.dir = dir;
+      liveWatchers.set(id, watcher);
+    } catch (err) {
+      console.error(`[machina] can't watch ${dir}:`, err.message);
+    }
+  }
+}
+
+// Wallpapers Machina was asked to open: `--import=<path>`, or a .machina package double-clicked in
+// Explorer (the installer registers the file type).
+function importArgs(argv) {
+  const out = [];
+  for (const a of argv) {
+    if (a.startsWith('--import=')) out.push(a.slice('--import='.length));
+    else if (!a.startsWith('-') && ARCHIVE.has(path.extname(a).toLowerCase()) && fs.existsSync(a)) out.push(a);
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- lifecycle
 
-ipcMain.handle('get-settings', () => rendererSettings());
+// Thumbnail renders ask for the scene they draw; the wallpaper asks for the current one.
+ipcMain.handle('get-settings', (e) => {
+  const job = thumbJobs.get(e.sender.id);
+  return job ? { ...rendererSettings(job.meta), hud: false, followMouse: false, paused: false, covered: false } : rendererSettings();
+});
 ipcMain.on('log', (_e, msg) => console.log(`[renderer] ${msg}`));
-ipcMain.on('ready-for-snapshot', async () => {
+// An added wallpaper that can't play (a codec the PC lacks, a broken page) falls back to Machina; say why.
+const reportedFailures = new Set();
+ipcMain.on('scene-failed', (e, id, message) => {
+  const m = scenes.get(id);
+  if (!win || e.sender !== win.webContents || !m || !m.library || reportedFailures.has(id)) return;
+  reportedFailures.add(id);
+  toast(`Couldn't play "${m.name}": ${String(message).slice(0, 300)} The desktop shows Machina until you pick another wallpaper.`, 'error', { quiet: true });
+});
+ipcMain.on('ready-for-snapshot', async (e) => {
+  const job = thumbJobs.get(e.sender.id);
+  if (job) {
+    try {
+      const shot = await job.window.webContents.capturePage();
+      fs.writeFileSync(path.join(job.meta.dir, 'thumb.jpg'), shot.resize({ width: 640, quality: 'best' }).toJPEG(86));
+    } catch (err) {
+      console.error(`[machina] thumbnail of ${job.meta.id} failed:`, err.message);
+    }
+    job.finish();
+    return;
+  }
   if (!SNAPSHOT || !win) return;
   const file = path.resolve(SNAPSHOT);
   // --crop=x,y,w,h (fractions of the frame) keeps one region at full resolution, e.g. the hair.
@@ -615,11 +998,16 @@ app.on('second-instance', (_event, argv) => {
   // Another copy started by Windows at sign-in (say an installed and a dev build both set to start)
   // stays quiet: the wallpaper is already running.
   if (argv.includes('--autostart')) return;
-  // Launching Machina again (or the "Machina Settings" shortcut, --settings) opens the settings window.
+  // Launching Machina again (or the "Machina Settings" shortcut, --settings) opens the settings window;
+  // opening a .machina package adds it.
   openSettings();
+  const add = importArgs(argv.slice(1));
+  if (add.length) importPaths(add);
 });
 
 app.whenReady().then(() => {
+  handleProtocols({ root: ROOT, wallpaperDir: (id) => (builtinIds.has(id) ? null : library.dirOf(id)), bridge: path.join(ROOT, 'src', 'renderer', 'kinds', 'web-bridge.js') });
+  lockDown();
   loadSettings();
   scanScenes();
   if (SNAPSHOT) settings = { ...settings, ...snapshotOverrides() };
@@ -638,8 +1026,10 @@ app.whenReady().then(() => {
     // starts Machina at sign-in. Saving the defaults marks the first run as done, even if no option
     // ever gets changed.
     const welcome = firstRun && !AUTOSTART;
-    if (flag('settings') || welcome) openSettings();
+    const add = importArgs(args);
+    if (flag('settings') || welcome || add.length) openSettings();
     if (welcome) saveSettings();
+    if (add.length) importPaths(add);
   }
 });
 
@@ -647,6 +1037,11 @@ function snapshotOverrides() {
   const out = {};
   out.hud = !flag('nohud');
   out.followMouse = false;
+  // --effects=off|subtle|full and --fit=cover|contain try an added wallpaper's options.
+  const opts = {};
+  if (OPTION_RULES.effects(flagValue('effects'))) opts.effects = flagValue('effects');
+  if (OPTION_RULES.fit(flagValue('fit'))) opts.fit = flagValue('fit');
+  if (SCENE_FLAG && Object.keys(opts).length) out.wallpaperOptions = { ...settings.wallpaperOptions, [SCENE_FLAG]: opts };
   return out;
 }
 

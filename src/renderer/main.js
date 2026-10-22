@@ -54,28 +54,42 @@ const performer = new Performer();
 let meta = settings.sceneMeta;
 let active = null;
 
+// Added wallpapers that aren't code play through Machina's own players (src/renderer/kinds/). Every
+// wallpaper's folder is served at ./scenes/<id>/ (src/main/protocol.js), so ctx.asset() finds its files.
+const KINDS = { video: './kinds/media.js', image: './kinds/media.js', web: './kinds/web.js', portrait: './kinds/portrait.js' };
+
 async function loadScene(m) {
-  const mod = await import(`./scenes/${m.id}/index.js`);
-  const ctx = { THREE, renderer, scene, camera, quality: q, debug: DEBUG, meta: m, log: bridge.log };
+  const mod = await import(KINDS[m.type] || `./scenes/${m.id}/index.js`);
+  const base = new URL(`./scenes/${encodeURIComponent(m.id)}/`, location.href);
+  const asset = (file) => new URL(String(file).split('/').map(encodeURIComponent).join('/'), base).href;
+  const ctx = { THREE, renderer, scene, camera, quality: q, debug: DEBUG, meta: m, log: bridge.log, asset, options: settings.wallpaperOptions || {} };
   return await mod.createScene(ctx);
 }
 
+// Audio starts before any scene code runs (an added scene must not be the first to ask for capture).
+const audio = new AudioEngine({ demo: bridge.demo });
+audio.start({ native: settings.nativeAudio });
+
+// The scene the settings ask for; `meta` becomes Machina's if it can't load.
+const requested = meta && meta.id;
 try {
   active = await loadScene(meta);
 } catch (err) {
   bridge.log(`scene "${meta && meta.id}" failed to load, falling back to machina: ${err && (err.stack || err)}`);
-  // Throw away anything the broken scene added before failing.
+  if (bridge.sceneFailed && meta) bridge.sceneFailed(meta.id, (err && err.message) || err);
+  // Throw away anything the broken scene added or changed before failing.
   scene.clear();
   scene.fog = null;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.domElement.style.display = '';
+  for (const frame of document.querySelectorAll('iframe')) frame.remove();
   meta = settings.fallbackMeta;
   settings.palette = meta.palettes.find((p) => p.id === meta.defaultPalette) || meta.palettes[0];
   active = await loadScene(meta);
 }
 if (active.debug) active.debug(DEBUG);
+post.configure(active.post);
 hud.setLabels(meta.hud || {});
-
-const audio = new AudioEngine({ demo: bridge.demo });
-audio.start({ native: settings.nativeAudio });
 
 function applySettings() {
   const palette = resolvePalette(settings.palette || meta.palettes[0]);
@@ -152,10 +166,18 @@ bridge.onCursor((p) => {
   lastCursor = p;
 });
 bridge.onSettings((s) => {
-  const reload = s.quality !== settings.quality || (s.sceneMeta && s.sceneMeta.id !== meta.id);
+  // A web wallpaper takes new settings of its own live; other option changes rebuild the scene.
+  const before = settings.wallpaperOptions || {}, after = s.wallpaperOptions || before;
+  const changed = JSON.stringify(before) !== JSON.stringify(after);
+  const live = changed && active.setOptions && JSON.stringify({ ...before, props: 0 }) === JSON.stringify({ ...after, props: 0 });
+  // Compared with what was asked for, so a wallpaper that fell back to Machina doesn't reload on every change.
+  const reload = s.quality !== settings.quality || (s.sceneMeta && s.sceneMeta.id !== requested) || (changed && !live);
   settings = { ...settings, ...s };
   if (reload) location.reload();
-  else applySettings();
+  else {
+    applySettings();
+    if (live) active.setOptions(after);
+  }
 });
 
 let covered = !!settings.covered;
@@ -176,10 +198,12 @@ function setRunning() {
     clock.acc = 1000;
     audio.resume();
     raf = requestAnimationFrame(frame);
+    if (active.setRunning) active.setRunning(true); // videos and web pages play again
   } else if (!run && raf) {
     cancelAnimationFrame(raf);
     raf = 0;
     audio.suspend();
+    if (active.setRunning) active.setRunning(false);
   }
 }
 
@@ -215,10 +239,13 @@ function frame(now) {
 
   performer.update(dt, t, audio, input);
   active.update(dt, t, audio, performer, input);
-  post.update(t, audio, performer.sleep);
-  if (q.shadows && (frames & 1) === 0) renderer.shadowMap.needsUpdate = true;
-  if (DEBUG.has('nopost')) renderer.render(scene, camera);
-  else post.render(dt);
+  // A web wallpaper draws its own page: nothing to render here (active.draw === false).
+  if (active.draw !== false) {
+    post.update(t, audio, performer.sleep);
+    if (q.shadows && (frames & 1) === 0) renderer.shadowMap.needsUpdate = true;
+    if (DEBUG.has('nopost')) renderer.render(scene, camera);
+    else post.render(dt);
+  }
   hud.update(dt, audio, performer);
 
   const ms = performance.now() - tA;

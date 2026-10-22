@@ -16,7 +16,8 @@
     "postinstall": "native\\build-native.cmd && node scripts/make-icon.js",
     "build:thumbs": "node scripts/make-thumbs.js",
     "dist": "electron-builder --win nsis --x64",
-    "dist:dir": "electron-builder --win dir --x64"
+    "dist:dir": "electron-builder --win dir --x64",
+    "pack:wallpaper": "node scripts/pack-wallpaper.js"
   },
   "dependencies": {
     "koffi": "^3.3.2",
@@ -67,6 +68,14 @@
       {
         "from": "bin/machina-loopback.exe",
         "to": "bin/machina-loopback.exe"
+      },
+      {
+        "from": "docs/WALLPAPERS.md",
+        "to": "docs/WALLPAPERS.md"
+      },
+      {
+        "from": "docs/SCENES.md",
+        "to": "docs/SCENES.md"
       }
     ],
     "win": {
@@ -99,6 +108,15 @@
     },
     "electronLanguages": [
       "en-US"
+    ],
+    "fileAssociations": [
+      {
+        "ext": "machina",
+        "name": "Machina wallpaper",
+        "description": "Machina wallpaper package",
+        "icon": "machina",
+        "role": "Viewer"
+      }
     ]
   }
 }

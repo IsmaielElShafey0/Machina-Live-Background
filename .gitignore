@@ -15,3 +15,6 @@ chatwork/
 
 # Machine-specific shortcuts (npm run shortcuts)
 *.lnk
+
+# Test installers built next to the real ones
+dist-test/

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
   <title>Machina Settings</title>
   <link rel="stylesheet" href="settings.css">
 </head>
@@ -29,10 +29,14 @@
     <main id="main">
       <section id="scene">
         <h2>Scene</h2>
-        <p class="lede">Each scene is a whole world with its own singer. Your pick shows on the desktop right away.</p>
+        <p class="lede">Each scene is a whole world with its own singer. Your pick shows on the desktop right away. Add your own too: videos, pictures, web wallpapers, singing portraits and Machina packages. You can also drop them on this window.</p>
         <div class="cards" id="cards"></div>
         <h3>Colors</h3>
         <div class="palettes" id="palettes"></div>
+        <div id="wallpaperOptions" hidden>
+          <h3>Wallpaper</h3>
+          <div class="rows" id="optionRows"></div>
+        </div>
       </section>
 
       <section id="character">
@@ -52,12 +56,41 @@
           <button class="btn" type="button" data-action="reload">Reload wallpaper</button>
           <button class="btn" type="button" data-action="rescan">Rescan scenes</button>
           <button class="btn" type="button" data-action="folder">Open settings folder</button>
+          <button class="btn" type="button" data-action="library">Open wallpaper library</button>
           <button class="btn danger" type="button" data-action="quit">Quit Machina</button>
+        </div>
+        <h3>For creators</h3>
+        <div class="rows">
+          <div class="row">
+            <div class="text">
+              <div class="label">Work on a wallpaper</div>
+              <div class="hint">Link a folder with a scene.json and Machina shows it live, reloading whenever you save a file. The guide explains every format.</div>
+            </div>
+            <button class="btn" type="button" id="liveBtn">Choose folder…</button>
+            <button class="btn" type="button" data-action="guide">Creator guide</button>
+          </div>
         </div>
         <p class="foot" id="foot"></p>
       </section>
     </main>
   </div>
+
+  <div class="menu" id="menu" role="menu" hidden></div>
+  <div class="drop" id="drop" hidden><div>Drop to add to Machina</div></div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <dialog class="modal" id="portraitDialog">
+    <form method="dialog" id="portraitForm">
+      <h2>Make a singing portrait</h2>
+      <p class="lede">Pick pictures of your character, all the same size with a transparent background. Machina opens and closes the mouth with the voice, blinks, and moves it to the music.</p>
+      <label class="field"><span>Name</span><input id="portraitName" type="text" maxlength="60" placeholder="My singer"></label>
+      <div class="files" id="portraitFiles"></div>
+      <div class="modal-actions">
+        <button class="btn" type="button" id="portraitCancel">Cancel</button>
+        <button class="btn primary" type="submit" id="portraitCreate" disabled>Add portrait</button>
+      </div>
+    </form>
+  </dialog>
 
   <script src="settings.js"></script>
 </body>
