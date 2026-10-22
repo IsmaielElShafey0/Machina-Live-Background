@@ -86,14 +86,13 @@ async function serveFile(file, request, headers = {}) {
   return new Response(Readable.toWeb(fs.createReadStream(file)), { status: 200, headers: { ...base, 'Content-Length': String(stat.size) } });
 }
 
-// Web wallpaper pages get the bridge script first thing in <head>.
+// Web wallpaper pages get the bridge script first thing in <head> (or right after <html> or the
+// doctype when a page leaves those out, so it stays in standards mode).
 function withBridge(html) {
   const tag = '<script src="/__machina__/bridge.js"></script>';
-  const head = /<head[^>]*>/i.exec(html);
-  if (head) return html.slice(0, head.index + head[0].length) + tag + html.slice(head.index + head[0].length);
-  const doc = /<html[^>]*>/i.exec(html);
-  if (doc) return html.slice(0, doc.index + doc[0].length) + '<head>' + tag + '</head>' + html.slice(doc.index + doc[0].length);
-  return tag + html;
+  const after = (m) => html.slice(0, m.index + m[0].length) + tag + html.slice(m.index + m[0].length);
+  const head = /<head(s[^>]*)?>/i.exec(html) || /<html(s[^>]*)?>/i.exec(html) || /^s*<!doctype[^>]*>/i.exec(html);
+  return head ? after(head) : tag + html;
 }
 
 // root: the app folder (may be inside app.asar). wallpaperDir(id): folder of an imported wallpaper, or
@@ -109,9 +108,10 @@ function handleProtocols({ root, wallpaperDir, bridge }) {
       const file = inside(dir, scene[2]);
       return file ? serveFile(file, request, { 'Cache-Control': 'no-cache' }) : status(403);
     }
-    if (!APP_PATHS.some((p) => rel.startsWith(p))) return status(403);
+    // Checked on the resolved path, so encoded "../" or backslashes can't step out of these folders.
     const file = inside(root, rel);
-    return file ? serveFile(file, request) : status(403);
+    if (!file || !APP_PATHS.some((p) => file.startsWith(path.resolve(root, p) + path.sep))) return status(403);
+    return serveFile(file, request);
   });
 
   protocol.handle('machina-web', async (request) => {

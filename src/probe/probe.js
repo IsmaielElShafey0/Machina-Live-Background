@@ -22,9 +22,27 @@ function loadVideoFrame(url) {
     v.preload = 'auto';
     v.onerror = () => reject(new Error(`can't play ${url}`));
     v.onloadedmetadata = () => { v.currentTime = Math.min(1.5, (v.duration || 3) / 3); };
-    v.onseeked = () => resolve(v);
+    // The frame at the seek point may not be drawable yet: wait until it has been presented.
+    v.onseeked = () => {
+      let done = false;
+      const ready = () => { if (!done) { done = true; resolve(v); } };
+      if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(ready);
+      setTimeout(ready, 700);
+    };
     v.src = url;
   });
+}
+
+// True when the canvas is (almost) all black.
+function blank(canvas) {
+  const c = document.createElement('canvas');
+  c.width = 32;
+  c.height = 18;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(canvas, 0, 0, 32, 18);
+  const px = g.getImageData(0, 0, 32, 18).data;
+  for (let i = 0; i < px.length; i += 4) if (px[i] + px[i + 1] + px[i + 2] > 24) return false;
+  return true;
 }
 
 const size = (el) => [el.videoWidth || el.naturalWidth || el.width, el.videoHeight || el.naturalHeight || el.height];
@@ -102,6 +120,11 @@ async function run() {
   } else {
     const el = await open(job.media);
     cover(ctx, el, W, H);
+    // A video can still hand over an empty frame; give it a moment and draw again.
+    for (let i = 0; i < 4 && el.tagName === 'VIDEO' && blank(canvas); i++) {
+      await new Promise((r) => setTimeout(r, 300));
+      cover(ctx, el, W, H);
+    }
     const [w, h] = size(el);
     info = { width: w, height: h, duration: el.duration || 0, colors: pickColors(canvas) };
   }

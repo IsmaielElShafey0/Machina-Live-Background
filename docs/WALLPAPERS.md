@@ -31,7 +31,7 @@ Web wallpapers show their own settings there instead (colors, sliders, switches,
 
 ### What added wallpapers can do
 
-Added wallpapers run **offline**: nothing they contain can reach the internet, open windows, or read your files. Web wallpapers run in a sandbox of their own. A Machina package that contains code (a 3D scene) runs inside Machina to draw itself, so Machina asks before adding one: only add those from people you trust.
+Added wallpapers run **offline**: nothing they contain can reach the internet, open windows or use your camera or microphone. Web wallpapers run in a sandbox of their own and can't touch anything else. A Machina package that contains code (a 3D scene) runs inside Machina's wallpaper page to draw itself, where it can also read Machina's own files and the other wallpapers in your library, so Machina asks before adding one: only add those from people you trust.
 
 ## Making a wallpaper
 

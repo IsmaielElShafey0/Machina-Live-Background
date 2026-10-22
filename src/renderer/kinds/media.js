@@ -53,11 +53,13 @@ export async function createScene(ctx) {
   scene.add(plane);
 
   const moving = level !== 'off';
+  // The mouse drifts the picture only when it fills the screen (in Fit mode an edge would show).
+  const parallax = moving && options.fit !== 'contain' ? PARALLAX : 0;
   let fov = 30;
   const fit = (aspect) => {
     const h = 2 * DISTANCE * Math.tan(THREE.MathUtils.degToRad(fov / 2));
     plane.scale.set(h * aspect, h, 1);
-    u.uScale.value.set(...fitScale(media.aspect, aspect, options.fit, moving ? PARALLAX * 1.5 : 0));
+    u.uScale.value.set(...fitScale(media.aspect, aspect, options.fit, parallax * 1.5));
   };
 
   return {
@@ -80,7 +82,7 @@ export async function createScene(ctx) {
       u.uPulse.value = k * (level === 'full' ? 0.016 : 0.009);
       u.uFlash.value = k * (level === 'full' ? 0.2 : 0.1);
       u.uDim.value = 1 - 0.3 * perf.sleep;
-      u.uShift.value.set(perf.look.x * PARALLAX, -perf.look.y * PARALLAX);
+      u.uShift.value.set(perf.look.x * parallax, -perf.look.y * parallax);
     },
   };
 }

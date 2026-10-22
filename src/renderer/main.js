@@ -66,14 +66,23 @@ async function loadScene(m) {
   return await mod.createScene(ctx);
 }
 
+// Audio starts before any scene code runs (an added scene must not be the first to ask for capture).
+const audio = new AudioEngine({ demo: bridge.demo });
+audio.start({ native: settings.nativeAudio });
+
+// The scene the settings ask for; `meta` becomes Machina's if it can't load.
+const requested = meta && meta.id;
 try {
   active = await loadScene(meta);
 } catch (err) {
   bridge.log(`scene "${meta && meta.id}" failed to load, falling back to machina: ${err && (err.stack || err)}`);
   if (bridge.sceneFailed && meta) bridge.sceneFailed(meta.id, (err && err.message) || err);
-  // Throw away anything the broken scene added before failing.
+  // Throw away anything the broken scene added or changed before failing.
   scene.clear();
   scene.fog = null;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.domElement.style.display = '';
+  for (const frame of document.querySelectorAll('iframe')) frame.remove();
   meta = settings.fallbackMeta;
   settings.palette = meta.palettes.find((p) => p.id === meta.defaultPalette) || meta.palettes[0];
   active = await loadScene(meta);
@@ -81,9 +90,6 @@ try {
 if (active.debug) active.debug(DEBUG);
 post.configure(active.post);
 hud.setLabels(meta.hud || {});
-
-const audio = new AudioEngine({ demo: bridge.demo });
-audio.start({ native: settings.nativeAudio });
 
 function applySettings() {
   const palette = resolvePalette(settings.palette || meta.palettes[0]);
@@ -164,7 +170,8 @@ bridge.onSettings((s) => {
   const before = settings.wallpaperOptions || {}, after = s.wallpaperOptions || before;
   const changed = JSON.stringify(before) !== JSON.stringify(after);
   const live = changed && active.setOptions && JSON.stringify({ ...before, props: 0 }) === JSON.stringify({ ...after, props: 0 });
-  const reload = s.quality !== settings.quality || (s.sceneMeta && s.sceneMeta.id !== meta.id) || (changed && !live);
+  // Compared with what was asked for, so a wallpaper that fell back to Machina doesn't reload on every change.
+  const reload = s.quality !== settings.quality || (s.sceneMeta && s.sceneMeta.id !== requested) || (changed && !live);
   settings = { ...settings, ...s };
   if (reload) location.reload();
   else {

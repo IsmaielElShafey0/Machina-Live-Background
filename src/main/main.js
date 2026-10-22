@@ -140,14 +140,17 @@ function currentPalette(meta = currentScene()) {
   return meta.palettes.find((p) => p.id === id) || meta.palettes[0];
 }
 
+// What the wallpaper page gets (an added scene's code runs there): no folder paths.
+const pageMeta = (m) => m && { ...m, dir: undefined };
+
 function rendererSettings(meta = currentScene()) {
   return {
     ...settings,
     covered: covered || locked,
     nativeAudio: !!(loopback && loopback.proc),
-    sceneMeta: meta,
+    sceneMeta: pageMeta(meta),
     palette: currentPalette(meta),
-    fallbackMeta: scenes.get('machina'),
+    fallbackMeta: pageMeta(scenes.get('machina')),
     wallpaperOptions: optionsFor(meta.id),
   };
 }
@@ -351,7 +354,7 @@ function enableLoopbackCapture() {
   // i.e. everything the speakers play. No picker, no prompt. Only Machina's own pages get it, never a
   // web wallpaper's frame.
   session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
-    if (!fromApp(request.securityOrigin)) return callback({});
+    if (!fromApp(request.securityOrigin) || !wallpaperFrame(request.frame) || (loopback && loopback.proc)) return callback({});
     try {
       const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
       callback({ video: sources[0], audio: 'loopback' });
@@ -360,14 +363,26 @@ function enableLoopbackCapture() {
       callback({});
     }
   });
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, details) =>
-    cb((permission === 'media' || permission === 'display-capture') && fromApp(details.requestingUrl)));
+  // getDisplayMedia asks for "media" with no device types; the camera and microphone ask for
+  // "video"/"audio" and are always refused (Machina never uses them).
+  session.defaultSession.setPermissionRequestHandler((wc, permission, cb, details) =>
+    cb((permission === 'media' || permission === 'display-capture') && !(details.mediaTypes || []).length
+      && fromApp(details.requestingUrl) && !!win && wc === win.webContents && details.isMainFrame !== false));
+}
+
+// The wallpaper page itself, not a frame inside it or a thumbnail render.
+function wallpaperFrame(frame) {
+  const main = win && !win.isDestroyed() && win.webContents.mainFrame;
+  return !!(frame && main && frame.processId === main.processId && frame.routingId === main.routingId);
 }
 
 // Wallpapers people add run offline: no request leaves the machine, no window opens, no page navigates
 // away, and only machina-web:// frames (sandboxed web wallpapers) may load inside a page.
 function lockDown() {
   session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*', 'ftp://*/*'] }, (_d, cb) => cb({ cancel: true }));
+  // Everything else that could open a socket (WebRTC relays over TCP, host lookups) goes to a proxy
+  // that isn't there. machina:// pages are served in-process and don't use it.
+  session.defaultSession.setProxy({ proxyRules: 'socks5://127.0.0.1:9', proxyBypassRules: '<-loopback>' }).catch((err) => console.error('[machina] proxy:', err.message));
   app.on('web-contents-created', (_e, contents) => {
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
     contents.on('will-attach-webview', (e) => e.preventDefault());
@@ -593,7 +608,7 @@ ipcMain.handle('settings:set', (_e, key, value) => {
     if (meta.palettes.some((p) => p.id === value)) setPalette(meta.id, value);
   } else if (key === 'startup') {
     setStartup(value);
-  } else if (SETTING_RULES[key] && SETTING_RULES[key](value)) {
+  } else if (Object.hasOwn(SETTING_RULES, key) && SETTING_RULES[key](value)) {
     setSetting(key, value);
   }
   return settingsState();
@@ -666,7 +681,7 @@ const OPTION_RULES = {
 };
 ipcMain.handle('settings:option', (_e, id, key, value) => {
   const m = scenes.get(id);
-  if (m && m.library && OPTION_RULES[key] && OPTION_RULES[key](value)) {
+  if (m && m.library && Object.hasOwn(OPTION_RULES, key) && OPTION_RULES[key](value)) {
     const all = settings.wallpaperOptions || {};
     setSetting('wallpaperOptions', { ...all, [id]: { ...(all[id] || {}), [key]: value } });
   }
@@ -690,10 +705,11 @@ const dialogParent = () => (settingsWin && !settingsWin.isDestroyed() ? settings
 const ask = (fn, options) => (dialogParent() ? fn(dialogParent(), options) : fn(options));
 
 // A message in the settings window: "Added …" or why something couldn't be added.
-function toast(message, kind = 'ok') {
+// quiet: never a dialog (the message waits for the settings window).
+function toast(message, kind = 'ok', { quiet = false } = {}) {
   if (SNAPSHOT) return console.log(`[machina] ${kind}: ${message}`);
   if (settingsWin && !settingsWin.isDestroyed() && !settingsWin.webContents.isLoading()) settingsWin.webContents.send('settings:toast', { message, kind });
-  else if (!settingsWin && kind === 'error') dialog.showMessageBox({ type: 'error', title: 'Machina', message: "Couldn't add the wallpaper", detail: message });
+  else if (!settingsWin && kind === 'error' && !quiet) dialog.showMessageBox({ type: 'error', title: 'Machina', message: "Couldn't add the wallpaper", detail: message });
   else pendingToasts.push({ message, kind });
 }
 
@@ -719,7 +735,7 @@ async function confirmCode(draft) {
     type: 'warning', buttons: ['Add it', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true, title: 'Machina',
     message: `"${draft.name}" contains code`,
     detail: `It was made by ${draft.author || 'an unknown author'} and runs inside Machina to draw the wallpaper. `
-      + "Machina keeps it offline, so it can't reach the internet or your files, but only add wallpapers from people you trust.",
+      + "Machina keeps it offline and away from your camera and microphone, but only add wallpapers from people you trust.",
   });
   return r.response === 0;
 }
@@ -752,20 +768,23 @@ async function runImport(job) {
 }
 
 // thumb.jpg and the "From the wallpaper" colors of a newly added wallpaper.
+// Pictures from added wallpapers are only ever decoded in the sandboxed probe page, never in this
+// process: it hands back a finished 640×360 JPEG, which is saved as it is.
 async function makePreview({ id, preview }) {
   const meta = scenes.get(id);
   if (!usable(meta)) return;
   const thumb = path.join(meta.dir, 'thumb.jpg');
-  const writeThumb = (image) => fs.writeFileSync(thumb, image.resize({ width: 640, quality: 'best' }).toJPEG(86));
+  const save = (dataUrl) => {
+    const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl || '');
+    if (m && !fs.existsSync(thumb)) fs.writeFileSync(thumb, Buffer.from(m[1], 'base64'));
+  };
   try {
-    if (preview && /\.(png|jpe?g)$/i.test(preview)) {
-      const img = nativeImage.createFromPath(preview);
-      if (!img.isEmpty()) writeThumb(img);
-    }
-    if (['video', 'image', 'portrait'].includes(meta.type)) {
+    const media = ['video', 'image', 'portrait'].includes(meta.type);
+    if (!media && preview) save((await probe({ ...meta, type: 'image', media: preview })).thumb);
+    if (media) {
       const r = await probe(meta);
       if (r.error) console.error(`[machina] preview of ${id}: ${r.error}`);
-      if (r.thumb && !fs.existsSync(thumb)) writeThumb(nativeImage.createFromDataURL(r.thumb));
+      save(r.thumb);
       if (r.colors) {
         library.update(id, {
           palettes: [{ id: 'auto', name: 'From the wallpaper', ...r.colors }, ...meta.palettes.filter((p) => p.id !== 'auto')],
@@ -847,6 +866,14 @@ function watchLiveFolders() {
           notifySettingsWindow();
         }, 300);
       });
+      watcher.on('error', (err) => {
+        console.error(`[machina] stopped watching ${dir}:`, err.message);
+        watcher.close();
+        liveWatchers.delete(id);
+        scanScenes();
+        rebuildTray();
+        notifySettingsWindow();
+      });
       watcher.dir = dir;
       liveWatchers.set(id, watcher);
     } catch (err) {
@@ -875,9 +902,12 @@ ipcMain.handle('get-settings', (e) => {
 });
 ipcMain.on('log', (_e, msg) => console.log(`[renderer] ${msg}`));
 // An added wallpaper that can't play (a codec the PC lacks, a broken page) falls back to Machina; say why.
+const reportedFailures = new Set();
 ipcMain.on('scene-failed', (e, id, message) => {
   const m = scenes.get(id);
-  if (win && e.sender === win.webContents && m && m.library) toast(`Couldn't play "${m.name}": ${String(message).slice(0, 300)} The desktop shows Machina until you pick another wallpaper.`, 'error');
+  if (!win || e.sender !== win.webContents || !m || !m.library || reportedFailures.has(id)) return;
+  reportedFailures.add(id);
+  toast(`Couldn't play "${m.name}": ${String(message).slice(0, 300)} The desktop shows Machina until you pick another wallpaper.`, 'error', { quiet: true });
 });
 ipcMain.on('ready-for-snapshot', async (e) => {
   const job = thumbJobs.get(e.sender.id);
@@ -976,7 +1006,7 @@ app.on('second-instance', (_event, argv) => {
 });
 
 app.whenReady().then(() => {
-  handleProtocols({ root: ROOT, wallpaperDir: (id) => library.dirOf(id), bridge: path.join(ROOT, 'src', 'renderer', 'kinds', 'web-bridge.js') });
+  handleProtocols({ root: ROOT, wallpaperDir: (id) => (builtinIds.has(id) ? null : library.dirOf(id)), bridge: path.join(ROOT, 'src', 'renderer', 'kinds', 'web-bridge.js') });
   lockDown();
   loadSettings();
   scanScenes();
