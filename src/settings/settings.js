@@ -336,10 +336,13 @@ function updateOptions() {
     return;
   }
   let timer = 0;
+  // The rows stay as they are while a value changes (no rebuild under a dragged slider): the key is
+  // updated to the options the main process is about to send back.
   const save = (k, v, now) => {
     values[k] = v;
+    optionsKey = JSON.stringify([meta.id, meta.type, { ...meta.options, props: { ...values } }, meta.properties]);
     clearTimeout(timer);
-    timer = setTimeout(() => api.option(meta.id, 'props', { ...values }).then((s) => { optionsKey = JSON.stringify([meta.id, meta.type, s.scenes.find((m) => m.id === meta.id).options, meta.properties]); state = s; }), now ? 0 : 250);
+    timer = setTimeout(() => api.option(meta.id, 'props', { ...values }), now ? 0 : 250);
   };
   for (const [k, p] of entries) {
     const value = k in values ? values[k] : p.value;
