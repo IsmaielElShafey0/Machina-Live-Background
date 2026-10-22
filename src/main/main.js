@@ -372,7 +372,7 @@ function lockDown() {
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
     contents.on('will-attach-webview', (e) => e.preventDefault());
     contents.on('will-frame-navigate', (e) => {
-      const ok = e.isMainFrame ? fromApp(e.url) : /^(machina-web:|about:(blank|srcdoc))/.test(e.url);
+      const ok = e.isMainFrame ? fromApp(e.url) || e.url.startsWith('devtools://') : /^(machina-web:|about:(blank|srcdoc))/.test(e.url);
       if (!ok) e.preventDefault();
     });
     contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
@@ -685,24 +685,27 @@ const IMPORT_FILTERS = [
   { name: 'Pictures', extensions: [...IMAGE].map((e) => e.slice(1)) },
 ];
 
-const dialogParent = () => (settingsWin && !settingsWin.isDestroyed() ? settingsWin : undefined);
+const dialogParent = () => (settingsWin && !settingsWin.isDestroyed() ? settingsWin : null);
+// Dialogs sit on the settings window when it is open (the tray can ask without it).
+const ask = (fn, options) => (dialogParent() ? fn(dialogParent(), options) : fn(options));
 
 // A message in the settings window: "Added …" or why something couldn't be added.
 function toast(message, kind = 'ok') {
+  if (SNAPSHOT) return console.log(`[machina] ${kind}: ${message}`);
   if (settingsWin && !settingsWin.isDestroyed() && !settingsWin.webContents.isLoading()) settingsWin.webContents.send('settings:toast', { message, kind });
   else if (!settingsWin && kind === 'error') dialog.showMessageBox({ type: 'error', title: 'Machina', message: "Couldn't add the wallpaper", detail: message });
   else pendingToasts.push({ message, kind });
 }
 
 async function pickAndImport(mode) {
-  const r = await dialog.showOpenDialog(dialogParent(), mode === 'folder'
+  const r = await ask(dialog.showOpenDialog, mode === 'folder'
     ? { title: 'Add a wallpaper folder', properties: ['openDirectory'] }
     : { title: 'Add wallpapers', properties: ['openFile', 'multiSelections'], filters: IMPORT_FILTERS });
   if (!r.canceled) await importPaths(r.filePaths);
 }
 
 async function pickLiveFolder() {
-  const r = await dialog.showOpenDialog(dialogParent(), { title: 'Choose the wallpaper folder you are working on', properties: ['openDirectory'] });
+  const r = await ask(dialog.showOpenDialog, { title: 'Choose the wallpaper folder you are working on', properties: ['openDirectory'] });
   if (!r.canceled) await runImport(async () => library.link(r.filePaths[0]));
 }
 
@@ -712,7 +715,7 @@ async function importPaths(paths) {
 
 // Code runs inside Machina, so a scene package asks before it is added.
 async function confirmCode(draft) {
-  const r = await dialog.showMessageBox(dialogParent(), {
+  const r = await ask(dialog.showMessageBox, {
     type: 'warning', buttons: ['Add it', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true, title: 'Machina',
     message: `"${draft.name}" contains code`,
     detail: `It was made by ${draft.author || 'an unknown author'} and runs inside Machina to draw the wallpaper. `
@@ -737,6 +740,7 @@ async function runImport(job) {
   }
   scanScenes();
   if (result) {
+    if (!settingsWin) openSettings();
     toast(`Added "${result.name}".`, 'ok');
     setSetting('scene', result.id);
     if (!result.live) makePreview(result).then(() => { scanScenes(); broadcast('settings', rendererSettings()); rebuildTray(); notifySettingsWindow(); });
@@ -870,6 +874,11 @@ ipcMain.handle('get-settings', (e) => {
   return job ? { ...rendererSettings(job.meta), hud: false, followMouse: false, paused: false, covered: false } : rendererSettings();
 });
 ipcMain.on('log', (_e, msg) => console.log(`[renderer] ${msg}`));
+// An added wallpaper that can't play (a codec the PC lacks, a broken page) falls back to Machina; say why.
+ipcMain.on('scene-failed', (e, id, message) => {
+  const m = scenes.get(id);
+  if (win && e.sender === win.webContents && m && m.library) toast(`Couldn't play "${m.name}": ${String(message).slice(0, 300)} The desktop shows Machina until you pick another wallpaper.`, 'error');
+});
 ipcMain.on('ready-for-snapshot', async (e) => {
   const job = thumbJobs.get(e.sender.id);
   if (job) {

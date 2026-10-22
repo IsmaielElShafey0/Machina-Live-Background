@@ -21,7 +21,10 @@ export function openVideo(url) {
         dispose() { video.pause(); video.removeAttribute('src'); video.load(); texture.dispose(); },
       });
     };
-    video.onerror = () => reject(new Error(`can't play ${decodeURIComponent(url.split('/').pop())}: ${(video.error && video.error.message) || 'unsupported format'}`));
+    // 3 = decode error, 4 = format not supported (MediaError codes)
+    video.onerror = () => reject(new Error(video.error && video.error.code >= 3
+      ? "this PC can't decode its format or codec. MP4 (H.264) and WebM videos always work."
+      : `the video didn't load (${(video.error && video.error.message) || 'unknown error'}).`));
     video.src = url;
   });
 }

@@ -70,6 +70,7 @@ try {
   active = await loadScene(meta);
 } catch (err) {
   bridge.log(`scene "${meta && meta.id}" failed to load, falling back to machina: ${err && (err.stack || err)}`);
+  if (bridge.sceneFailed && meta) bridge.sceneFailed(meta.id, (err && err.message) || err);
   // Throw away anything the broken scene added before failing.
   scene.clear();
   scene.fog = null;

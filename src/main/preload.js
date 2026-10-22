@@ -24,4 +24,5 @@ contextBridge.exposeInMainWorld('machina', {
   onPcm: (fn) => ipcRenderer.on('pcm', (_e, p) => fn(p.rate, p.samples)),
   log: (msg) => ipcRenderer.send('log', String(msg)),
   snapshotReady: () => ipcRenderer.send('ready-for-snapshot'),
+  sceneFailed: (id, message) => ipcRenderer.send('scene-failed', String(id), String(message)),
 });
