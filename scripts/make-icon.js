@@ -1,7 +1,8 @@
-// Renders the Machina logo: one white line on black that writes a looped "M", sweeps up the right
-// side and spirals into a gear on top, ending in the gear's hub. Writes
+// Renders the Machina logo: one white line on black that draws an "M", runs along the baseline, up the
+// right side and into the hub of a gear that sits on top. Straight strokes and circular arcs only, in
+// one line weight. Writes
 //   assets/icon.png  256 px, window icon
-//   assets/icon.ico  16–256 px; the small sizes get a bolder line so the tray icon stays readable
+//   assets/icon.ico  16–256 px; 24 px and below show the gear alone, the M can't be read that small
 //   assets/logo.svg  the white mark alone (settings window header, store pages)
 'use strict';
 const fs = require('fs');
@@ -10,100 +11,72 @@ const zlib = require('zlib');
 
 const ASSETS = path.join(__dirname, '..', 'assets');
 
-// ---------------------------------------------------------------- the mark (drawing units, y down)
+// ---------------------------------------------------------------- geometry (drawing units, y down)
 
-const LINE = 40; // line width
-const GEAR = { x: 612, y: 108, r: 106, tooth: 54, depth: 34, hub: 33 };
-const DOT = { x: 388, y: 210, r: 22 };
+// `line` lists the vertices of the one continuous stroke as [x, y, corner radius]; it ends in the hub
+// of `gear`, entering through the slot of a tooth that is left out.
+const LOGO = {
+  width: 64,
+  line: [[110, 800], [110, 470, 30], [320, 680, 30], [530, 470, 30], [530, 800, 60], [700, 800, 96], [700, 196, 96], [330, 196]],
+  gear: { x: 330, y: 196, r: 118, teeth: 8, toothWidth: 62, depth: 42, hub: 38 },
+};
+
 const deg = (a) => (a * Math.PI) / 180;
-const onGear = (a, r) => [GEAR.x + r * Math.cos(deg(a)), GEAR.y + r * Math.sin(deg(a))];
 
-// Points the line passes through; a Catmull-Rom curve smooths them.
-function linePoints() {
-  const pts = [[218, 492], [230, 430], [264, 364], [314, 318]];
-  // Each arch comes down its right leg, curls back into a loop and rises across the leg to the next one.
-  const arch = [[0, 0], [44, 18], [64, 70], [66, 132], [54, 194], [14, 238], [-28, 230], [-42, 190]];
-  const rise = [[-20, 148], [28, 116], [110, 60], [150, 18]];
-  for (let k = 0; k < 3; k++) {
-    const x0 = 370 + 185 * k;
-    for (const [x, y] of arch) pts.push([x0 + x, 300 + y]);
-    if (k < 2) for (const [x, y] of rise) pts.push([x0 + x, 300 + y]);
-  }
-  // Out of the last loop along the baseline, up the right side and over the gear's shoulder...
-  pts.push([722, 463], [755, 452], [790, 463], [832, 478], [872, 460], [914, 418], [942, 356], [948, 290], [930, 226]);
-  for (const [a, r] of [[4, 282], [-8, 244], [-18, 206], [-27, 172]]) pts.push(onGear(a, r));
-  // ...then down through the missing tooth and curling into the hub, where the line ends.
-  pts.push(onGear(-32, 138), [GEAR.x + 90, GEAR.y - 50], [GEAR.x + 68, GEAR.y - 20], [GEAR.x + 40, GEAR.y - 4], [GEAR.x + 16, GEAR.y + 1], [GEAR.x, GEAR.y]);
-  return pts;
-}
-
-// Teeth every 45°, leaving out the one where the line comes in.
-const TEETH = [0, 45, 90, 135, 180, 225, 270];
-
-// Uniform Catmull-Rom through the points as cubic Bézier segments [p0, c1, c2, p1].
-function bezierSegments(pts) {
-  const at = (i) => pts[Math.max(0, Math.min(pts.length - 1, i))];
+// Straight runs between the vertices, each corner rounded into a circular arc of its radius.
+function filletSegments(vertices) {
   const segs = [];
-  for (let i = 0; i < pts.length - 1; i++) {
-    const [a, b, c, d] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
-    segs.push([b, [b[0] + (c[0] - a[0]) / 6, b[1] + (c[1] - a[1]) / 6], [c[0] - (d[0] - b[0]) / 6, c[1] - (d[1] - b[1]) / 6], c]);
+  let cur = vertices[0].slice(0, 2);
+  for (let i = 1; i < vertices.length - 1; i++) {
+    const [ax, ay] = vertices[i - 1], [bx, by, radius = 0] = vertices[i], [cx, cy] = vertices[i + 1];
+    const l1 = Math.hypot(bx - ax, by - ay), l2 = Math.hypot(cx - bx, cy - by);
+    const u1 = [(bx - ax) / l1, (by - ay) / l1], u2 = [(cx - bx) / l2, (cy - by) / l2];
+    const turn = Math.acos(Math.max(-1, Math.min(1, u1[0] * u2[0] + u1[1] * u2[1]))); // 0 = straight on
+    if (!radius || turn < 1e-6) {
+      segs.push({ line: [cur, [bx, by]] });
+      cur = [bx, by];
+      continue;
+    }
+    const t = Math.min(radius * Math.tan(turn / 2), l1 / 2, l2 / 2);
+    const r = t / Math.tan(turn / 2);
+    const p1 = [bx - u1[0] * t, by - u1[1] * t], p2 = [bx + u2[0] * t, by + u2[1] * t];
+    const cw = u1[0] * u2[1] - u1[1] * u2[0] > 0; // clockwise on screen
+    const n = cw ? [-u1[1], u1[0]] : [u1[1], -u1[0]]; // toward the arc's center
+    const c = [p1[0] + n[0] * r, p1[1] + n[1] * r];
+    segs.push({ line: [cur, p1] }, { arc: { c, r, from: p1, to: p2, cw } });
+    cur = p2;
   }
+  segs.push({ line: [cur, vertices[vertices.length - 1].slice(0, 2)] });
   return segs;
 }
 
-function sampleBezier([p0, c1, c2, p1], steps = 20) {
-  const out = [];
-  for (let k = 0; k <= steps; k++) {
-    const t = k / steps, u = 1 - t;
-    const w0 = u * u * u, w1 = 3 * u * u * t, w2 = 3 * u * t * t, w3 = t * t * t;
-    out.push([w0 * p0[0] + w1 * c1[0] + w2 * c2[0] + w3 * p1[0], w0 * p0[1] + w1 * c1[1] + w2 * c2[1] + w3 * p1[1]]);
-  }
-  return out;
-}
-
-const CURVES = [bezierSegments(linePoints())];
-
-// The curves as polylines, one chunk per Bézier segment with a bounding box to skip far chunks.
-const CHUNKS = CURVES.flat().map((seg) => {
-  const pts = sampleBezier(seg);
-  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
-  return { pts, x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
-});
-
-// Tray-sized icons can't show the loops: they keep the gear, whole, with the line's curl inside it.
-const GEAR_CHUNKS = CHUNKS.filter((c) => c.pts.every(([x, y]) => Math.hypot(x - GEAR.x, y - GEAR.y) <= GEAR.r));
-
-function lineDistance(x, y, chunks) {
-  let best = Infinity; // squared
-  for (const c of chunks) {
-    const bx = Math.max(c.x0 - x, 0, x - c.x1), by = Math.max(c.y0 - y, 0, y - c.y1);
-    if (bx * bx + by * by >= best) continue;
-    const pts = c.pts;
-    for (let i = 1; i < pts.length; i++) {
-      const ax = pts[i - 1][0], ay = pts[i - 1][1];
-      const vx = pts[i][0] - ax, vy = pts[i][1] - ay;
-      const t = Math.max(0, Math.min(1, ((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy || 1)));
-      const ex = x - ax - t * vx, ey = y - ay - t * vy;
-      best = Math.min(best, ex * ex + ey * ey);
+function samplePoints(segs) {
+  const pts = [segs[0].line ? segs[0].line[0] : segs[0].arc.from];
+  for (const s of segs) {
+    if (s.line) { pts.push(s.line[1]); continue; }
+    const { c, r, from, to, cw } = s.arc;
+    let a0 = Math.atan2(from[1] - c[1], from[0] - c[0]), a1 = Math.atan2(to[1] - c[1], to[0] - c[0]);
+    if (cw && a1 < a0) a1 += 2 * Math.PI;
+    if (!cw && a1 > a0) a1 -= 2 * Math.PI;
+    const steps = Math.max(4, Math.ceil(Math.abs(a1 - a0) / deg(3)));
+    for (let k = 1; k <= steps; k++) {
+      const a = a0 + ((a1 - a0) * k) / steps;
+      pts.push([c[0] + r * Math.cos(a), c[1] + r * Math.sin(a)]);
     }
   }
-  return Math.sqrt(best);
+  return pts;
 }
 
-// Signed distance (drawing units) from a point to the mark, or to the gear alone; negative inside.
-function markDistance(x, y, gearOnly = false) {
-  let d = lineDistance(x, y, gearOnly ? GEAR_CHUNKS : CHUNKS) - LINE / 2;
-  const gx = x - GEAR.x, gy = y - GEAR.y, gr = Math.hypot(gx, gy);
-  d = Math.min(d, Math.abs(gr - GEAR.r) - LINE / 2, gr - GEAR.hub);
-  if (!gearOnly) d = Math.min(d, Math.hypot(x - DOT.x, y - DOT.y) - DOT.r);
-  for (const a of gearOnly ? [...TEETH, 315] : TEETH) {
-    // Tooth as a rounded box in the gear's frame: radial from the rim's middle out to the tip.
-    const c = Math.cos(deg(a)), s = Math.sin(deg(a));
-    const u = gx * c + gy * s - (GEAR.r + LINE / 2 + GEAR.depth / 2) + LINE / 4;
-    const v = -gx * s + gy * c;
-    d = Math.min(d, roundedBox(u, v, GEAR.depth / 2 + LINE / 4, GEAR.tooth / 2, 7));
-  }
-  return d;
+// The logo's shapes: the stroke as a polyline, the gear's rim, teeth and hub.
+function buildMark(spec) {
+  const { gear } = spec;
+  const segs = filletSegments(spec.line);
+  const pts = samplePoints(segs);
+  const [px, py] = spec.line[spec.line.length - 2];
+  const entry = Math.atan2(py - gear.y, px - gear.x) * (180 / Math.PI); // where the line comes in
+  const step = 360 / gear.teeth;
+  const teeth = Array.from({ length: gear.teeth }, (_, k) => entry + step * k);
+  return { spec, segs, pts, teeth, entry };
 }
 
 function roundedBox(x, y, hx, hy, r) {
@@ -111,32 +84,61 @@ function roundedBox(x, y, hx, hy, r) {
   return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
 }
 
+function polylineDistance(pts, x, y) {
+  let best = Infinity; // squared
+  for (let i = 1; i < pts.length; i++) {
+    const ax = pts[i - 1][0], ay = pts[i - 1][1];
+    const vx = pts[i][0] - ax, vy = pts[i][1] - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy || 1)));
+    const ex = x - ax - t * vx, ey = y - ay - t * vy;
+    best = Math.min(best, ex * ex + ey * ey);
+  }
+  return Math.sqrt(best);
+}
+
+// Signed distance (drawing units) from a point to the mark, or to the gear alone; negative inside.
+function markDistance(mark, x, y, gearOnly = false) {
+  const { spec: { width, gear }, pts, teeth } = mark;
+  const gx = x - gear.x, gy = y - gear.y, gr = Math.hypot(gx, gy);
+  // The gear alone keeps only the part of the line inside its rim: the spoke into the hub.
+  let d = gearOnly && gr > gear.r ? Infinity : polylineDistance(pts, x, y) - width / 2;
+  d = Math.min(d, Math.abs(gr - gear.r) - width / 2, gr - gear.hub);
+  const tip = gear.r + width / 2 + gear.depth;
+  for (let k = 0; k < teeth.length; k++) {
+    if (k === 0 && !gearOnly) continue; // the line takes this tooth's place
+    const c = Math.cos(deg(teeth[k])), s = Math.sin(deg(teeth[k]));
+    const u = gx * c + gy * s - (gear.r + tip) / 2, v = -gx * s + gy * c;
+    d = Math.min(d, roundedBox(u, v, (tip - gear.r) / 2, gear.toothWidth / 2, 8));
+  }
+  return d;
+}
+
 // Bounds in drawing units, sampled.
-function bounds(gearOnly) {
+function bounds(mark, gearOnly) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (let y = -80; y <= 620; y += 2) {
-    for (let x = 150; x <= 1060; x += 2) {
-      if (markDistance(x, y, gearOnly) <= 0) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  for (let y = -100; y <= 1100; y += 2) {
+    for (let x = -100; x <= 1100; x += 2) {
+      if (markDistance(mark, x, y, gearOnly) <= 0) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
     }
   }
   return { x0, y0, x1, y1, w: x1 - x0, h: y1 - y0 };
 }
-const BOUNDS = bounds(false);
-const GEAR_BOUNDS = bounds(true);
 
 // ---------------------------------------------------------------- raster
 
 const GEAR_ONLY_MAX = 24; // icons up to this size show the gear alone
 
 // RGBA pixels of the icon at `size` px: the mark in white on a black rounded square.
-function renderIcon(size) {
+function renderIcon(size, mark = MARK) {
   const gearOnly = size <= GEAR_ONLY_MAX;
-  const box = gearOnly ? GEAR_BOUNDS : BOUNDS;
-  const scale = (size * (gearOnly ? 0.8 : size <= 32 ? 0.86 : 0.74)) / Math.max(box.w, box.h); // px per drawing unit
+  mark.bounds ??= bounds(mark, false);
+  mark.gearBounds ??= bounds(mark, true);
+  const box = gearOnly ? mark.gearBounds : mark.bounds;
+  const scale = (size * (gearOnly ? 0.8 : size <= 32 ? 0.8 : 0.66)) / Math.max(box.w, box.h); // px per drawing unit
   const cx = box.x0 + box.w / 2, cy = box.y0 + box.h / 2;
   const small = size <= 32;
   // Small sizes thicken every shape so the line stays at least ~1.5 px wide.
-  const bolden = Math.max(0, (1.5 / scale - LINE) / 2);
+  const bolden = Math.max(0, (1.5 / scale - mark.spec.width) / 2);
   const inset = small ? 0 : size * 0.03;
   const half = size / 2 - inset, radius = size * 0.22;
   const ss = size <= 64 ? 4 : 2; // supersamples per axis
@@ -149,7 +151,7 @@ function renderIcon(size) {
           const x = i + (si + 0.5) / ss, y = j + (sj + 0.5) / ss;
           const bg = roundedBox(x - size / 2, y - size / 2, half, half, radius);
           cover += Math.max(0, Math.min(1, 0.5 - bg * ss));
-          const d = (markDistance(cx + (x - size / 2) / scale, cy + (y - size / 2) / scale, gearOnly) - bolden) * scale;
+          const d = (markDistance(mark, cx + (x - size / 2) / scale, cy + (y - size / 2) / scale, gearOnly) - bolden) * scale;
           ink += Math.max(0, Math.min(1, 0.5 - d * ss));
         }
       }
@@ -212,21 +214,26 @@ function encodeIco(pngs) {
 
 // ---------------------------------------------------------------- vector
 
-function logoSvg() {
+function logoSvg(mark = MARK) {
+  const { spec: { width, gear }, segs, teeth } = mark;
+  const b = (mark.bounds ??= bounds(mark, false));
   const f = (v) => +v.toFixed(1);
   const pad = 4;
-  const curve = (segs) => `M${segs[0][0].map(f)}` + segs.map(([, c1, c2, p1]) => `C${[...c1, ...c2, ...p1].map(f)}`).join('');
-  const teeth = TEETH.map((a) => {
-    const w = GEAR.depth + LINE / 2, x = GEAR.x + GEAR.r, y = GEAR.y - GEAR.tooth / 2;
-    return `<rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${GEAR.tooth}" rx="7" transform="rotate(${a} ${GEAR.x} ${GEAR.y})"/>`;
-  }).join('');
+  let d = `M${segs[0].line[0].map(f)}`;
+  for (const s of segs) {
+    if (s.line) d += `L${s.line[1].map(f)}`;
+    else d += `A${f(s.arc.r)},${f(s.arc.r)} 0 0 ${s.arc.cw ? 1 : 0} ${s.arc.to.map(f)}`;
+  }
+  const tip = gear.r + width / 2 + gear.depth;
+  const rects = teeth.slice(1).map((a) =>
+    `<rect x="${f(gear.x + gear.r)}" y="${f(gear.y - gear.toothWidth / 2)}" width="${f(tip - gear.r)}" height="${gear.toothWidth}" rx="8" transform="rotate(${f(a)} ${gear.x} ${gear.y})"/>`).join('');
   return [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${f(BOUNDS.x0 - pad)} ${f(BOUNDS.y0 - pad)} ${f(BOUNDS.w + 2 * pad)} ${f(BOUNDS.h + 2 * pad)}">`,
-    `<g fill="none" stroke="#fff" stroke-width="${LINE}" stroke-linecap="round" stroke-linejoin="round">`,
-    ...CURVES.map((c) => `<path d="${curve(c)}"/>`),
-    `<circle cx="${GEAR.x}" cy="${GEAR.y}" r="${GEAR.r}"/>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${f(b.x0 - pad)} ${f(b.y0 - pad)} ${f(b.w + 2 * pad)} ${f(b.h + 2 * pad)}">`,
+    `<g fill="none" stroke="#fff" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round">`,
+    `<path d="${d}"/>`,
+    `<circle cx="${gear.x}" cy="${gear.y}" r="${gear.r}"/>`,
     `</g>`,
-    `<g fill="#fff">${teeth}<circle cx="${GEAR.x}" cy="${GEAR.y}" r="${GEAR.hub}"/><circle cx="${DOT.x}" cy="${DOT.y}" r="${DOT.r}"/></g>`,
+    `<g fill="#fff">${rects}<circle cx="${gear.x}" cy="${gear.y}" r="${gear.hub}"/></g>`,
     `</svg>`,
     '',
   ].join('\n');
@@ -234,6 +241,7 @@ function logoSvg() {
 
 // ---------------------------------------------------------------- output
 
+const MARK = buildMark(LOGO);
 const ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256];
 
 if (require.main === module) {
@@ -248,4 +256,4 @@ if (require.main === module) {
   write('logo.svg', logoSvg());
 }
 
-module.exports = { renderIcon, encodePng, logoSvg };
+module.exports = { LOGO, buildMark, renderIcon, encodePng, logoSvg };
