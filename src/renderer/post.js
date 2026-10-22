@@ -100,10 +100,21 @@ export function createPost(renderer, scene, camera, { msaa = 4, bloom = true }, 
   finish.enabled = !debug.has('nofinish');
   composer.addPass(finish);
 
+  // Scenes may tone the finish down (a video wallpaper wants its own picture, not scanlines over it):
+  // active.post = { bloom: scale, aberration: scale, scan, grain, vignette }.
+  const look = { bloom: 1, aberration: 1 };
   return {
     composer,
     bloom: bloomPass,
     finish,
+    configure(o = {}) {
+      look.bloom = o.bloom ?? 1;
+      look.aberration = o.aberration ?? 1;
+      finish.uniforms.uScan.value = o.scan ?? 0.035;
+      finish.uniforms.uGrain.value = o.grain ?? 0.035;
+      finish.uniforms.uVignette.value = o.vignette ?? 1;
+      bloomPass.enabled = bloom && !debug.has('nobloom') && look.bloom > 0;
+    },
     setSize(w, h, pixelRatio) {
       composer.setPixelRatio(pixelRatio);
       composer.setSize(w, h);
@@ -111,8 +122,8 @@ export function createPost(renderer, scene, camera, { msaa = 4, bloom = true }, 
     },
     update(t, audio, sleep) {
       finish.uniforms.uTime.value = t;
-      finish.uniforms.uAberration.value = 0.0007 + audio.beat * 0.0035 * (1 - sleep);
-      bloomPass.strength = (0.36 + audio.bass * 0.1 + audio.beat * 0.14) * (1 - sleep * 0.3);
+      finish.uniforms.uAberration.value = (0.0007 + audio.beat * 0.0035 * (1 - sleep)) * look.aberration;
+      bloomPass.strength = (0.36 + audio.bass * 0.1 + audio.beat * 0.14) * (1 - sleep * 0.3) * look.bloom;
     },
     render(dt) { composer.render(dt); },
   };

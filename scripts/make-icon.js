@@ -290,6 +290,8 @@ if (require.main === module) {
   write('icon.png', pngs.find((p) => p.size === 256).png);
   write('icon.ico', encodeIco(pngs));
   write('logo.svg', logoSvg());
+  // .machina packages show the app's icon in Explorer (electron-builder fileAssociations).
+  fs.copyFileSync(path.join(ASSETS, 'icon.ico'), path.join(__dirname, '..', 'build', 'machina.ico'));
 }
 
 module.exports = { LOGO, buildMark, renderIcon, encodePng, logoSvg };

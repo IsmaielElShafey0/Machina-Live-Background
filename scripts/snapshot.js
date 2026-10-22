@@ -10,6 +10,8 @@
 // --size: canvas size in pixels (default 1920x1080), to check other screen shapes
 // --settings: capture the settings window (src/settings) instead of a scene
 // --crop: keep only this region (fractions of the frame: x,y,w,h) at full resolution
+// --effects=off|subtle|full, --fit=cover|contain: options of an added wallpaper (docs/WALLPAPERS.md);
+//   set MACHINA_LIBRARY to render wallpapers from another library folder
 // Prints the renderer log, including a "snapshot-stats" line with draw calls and frame time.
 'use strict';
 
@@ -29,7 +31,7 @@ fs.mkdirSync(path.dirname(out), { recursive: true });
 
 const electron = path.join(ROOT, 'node_modules', 'electron', 'dist', process.platform === 'win32' ? 'electron.exe' : 'electron');
 const eargs = [ROOT, `--snapshot=${out}`, `--scene=${scene}`];
-for (const k of ['palette', 'view', 'at', 'size', 'crop']) if (get(k)) eargs.push(`--${k}=${get(k)}`);
+for (const k of ['palette', 'view', 'at', 'size', 'crop', 'effects', 'fit']) if (get(k)) eargs.push(`--${k}=${get(k)}`);
 if (args.includes('--nohud')) eargs.push('--nohud');
 if (args.includes('--settings')) eargs.push('--settings'); // capture the settings window instead
 

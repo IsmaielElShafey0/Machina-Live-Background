@@ -55,6 +55,8 @@ export async function createScene(ctx) {   // may be sync or async
   //   debug    – Set of view flags (see snapshot tool); honor nohalo/nobeams/nodust if you can
   //   meta     – your parsed scene.json
   //   log(msg) – prints to the app log (visible in snapshot output)
+  //   asset(file) – URL of a file in your folder, for loaders and fetch() (scenes may live outside the app)
+  //   options  – the options people set for an added wallpaper ({ effects, fit, props }); built-ins can ignore it
   return {
     camera: { fov, position: [x,y,z], target: [x,y,z], minAspect: 1.62,
               closeup: { position, target, mouth } },  // closeup = face shot used by --view=close;
@@ -65,9 +67,13 @@ export async function createScene(ctx) {   // may be sync or async
     setView(view) { … },                                // optional: screen shape { aspect, fit, camera } on every resize
     update(dt, t, audio, perf, input) { … },            // every frame
     debug(flags) { … },                                 // optional
+    setRunning(running) { … },                          // optional: pause videos/timers while hidden
+    post: { bloom, aberration, scan, grain, vignette }, // optional: scale or turn down the finish
   };
 }
 ```
+
+Scenes can also be shared outside the repo as `.machina` packages; people add them from the settings window ([WALLPAPERS.md](WALLPAPERS.md)). A packaged scene's folder is served at the same place as yours, so `../../core/…` imports work unchanged, but load your own files through `ctx.asset(file)`.
 
 The app owns the renderer, the camera object, post-processing (bloom, ACES tone mapping, chromatic aberration, scanlines, grain), the HUD, audio capture and the frame loop.
 

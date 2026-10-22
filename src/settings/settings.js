@@ -29,7 +29,7 @@ const controls = [];
 // ---------------------------------------------------------------- rows
 
 function buildRows() {
-  for (const el of document.querySelectorAll('.rows')) {
+  for (const el of document.querySelectorAll('.rows[data-group]')) {
     for (const def of ROWS[el.dataset.group]) {
       const row = document.createElement('div');
       row.className = 'row';
@@ -83,22 +83,25 @@ function updateRows() {
 
 // ---------------------------------------------------------------- scenes and palettes
 
+const TYPE_LABEL = { video: 'Video', image: 'Picture', web: 'Web', portrait: 'Portrait', scene: '3D scene', broken: "Can't load" };
+
 function buildCards() {
-  const key = state.scenes.map((m) => m.id + (m.thumb ? '+' : '')).join(',');
+  const key = JSON.stringify([state.scenes.map((m) => [m.id, m.name, m.thumb, m.broken, m.author]), !!state.importing]);
   if (key === cardsKey) return;
   cardsKey = key;
   const box = document.getElementById('cards');
   box.textContent = '';
   for (const m of state.scenes) {
-    const card = document.createElement('button');
-    card.type = 'button';
-    card.className = 'card';
+    const card = document.createElement('div');
+    card.className = 'card' + (m.broken ? ' broken' : '');
     card.dataset.id = m.id;
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
     const p = m.palettes[0] || {};
     let thumb;
     if (m.thumb) {
       thumb = document.createElement('img');
-      thumb.src = `../renderer/scenes/${encodeURIComponent(m.id)}/thumb.jpg`;
+      thumb.src = m.thumb;
       thumb.alt = '';
     } else {
       thumb = document.createElement('div');
@@ -111,18 +114,283 @@ function buildCards() {
     body.className = 'body';
     body.innerHTML = '<div class="name"></div><div class="desc"></div>';
     body.querySelector('.name').textContent = m.name;
-    body.querySelector('.desc').textContent = m.description;
+    body.querySelector('.desc').textContent = m.broken ? `Can't load: ${m.broken}` : m.description || (m.author ? `by ${m.author}` : '');
     const badge = document.createElement('span');
     badge.className = 'badge';
     badge.textContent = 'ON';
     card.append(thumb, body, badge);
-    card.addEventListener('click', () => change('scene', m.id));
+    if (m.added) {
+      const chip = document.createElement('span');
+      chip.className = 'kind';
+      chip.textContent = m.live ? `Live · ${TYPE_LABEL[m.type] || m.type}` : TYPE_LABEL[m.type] || m.type;
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'more';
+      more.setAttribute('aria-label', `More for ${m.name}`);
+      more.textContent = '⋯';
+      more.addEventListener('click', (e) => {
+        e.stopPropagation();
+        showMenu(more, [
+          { label: 'Show files', run: () => api.reveal(m.id) },
+          { label: m.live ? 'Unlink' : 'Remove', danger: true, run: async () => render(await api.remove(m.id)) },
+        ]);
+      });
+      card.append(chip, more);
+    }
+    const pick = () => { if (!m.broken) change('scene', m.id); };
+    card.addEventListener('click', pick);
+    card.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
     box.appendChild(card);
+  }
+  // The last card adds wallpapers.
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'card add';
+  add.innerHTML = '<span class="plus">+</span><span class="add-name"></span><span class="add-hint"></span>';
+  add.querySelector('.add-name').textContent = state.importing ? 'Adding…' : 'Add wallpaper';
+  add.querySelector('.add-hint').textContent = 'Video, picture, web wallpaper, portrait or Machina package';
+  add.addEventListener('click', (e) => {
+    e.stopPropagation();
+    showMenu(add, [
+      { label: 'Video, picture or package…', hint: 'MP4, WebM, GIF, PNG, JPG, .machina', run: () => importWallpaper('files') },
+      { label: 'Wallpaper folder…', hint: 'Web wallpaper, Wallpaper Engine or Lively folder', run: () => importWallpaper('folder') },
+      { label: 'Singing portrait…', hint: 'From pictures of your character', run: openPortrait },
+    ]);
+  });
+  box.appendChild(add);
+}
+
+async function importWallpaper(mode) {
+  render(await api.importWallpaper(mode));
+}
+
+// ---------------------------------------------------------------- menus and messages
+
+const menu = document.getElementById('menu');
+
+function showMenu(anchor, items) {
+  menu.textContent = '';
+  for (const item of items) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('role', 'menuitem');
+    b.className = item.danger ? 'danger' : '';
+    b.innerHTML = '<span class="m-label"></span>' + (item.hint ? '<span class="m-hint"></span>' : '');
+    b.querySelector('.m-label').textContent = item.label;
+    if (item.hint) b.querySelector('.m-hint').textContent = item.hint;
+    b.addEventListener('click', () => { hideMenu(); item.run(); });
+    menu.appendChild(b);
+  }
+  menu.hidden = false;
+  const r = anchor.getBoundingClientRect(), mw = menu.offsetWidth, mh = menu.offsetHeight;
+  menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - mw - 8))}px`;
+  menu.style.top = `${r.bottom + mh + 8 < innerHeight ? r.bottom + 6 : Math.max(8, r.top - mh - 6)}px`;
+  menu.querySelector('button').focus();
+}
+
+function hideMenu() { menu.hidden = true; }
+document.addEventListener('click', (e) => { if (!menu.hidden && !menu.contains(e.target)) hideMenu(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideMenu(); });
+document.getElementById('main').addEventListener('scroll', hideMenu);
+
+function toast({ message, kind }) {
+  const box = document.getElementById('toasts');
+  const el = document.createElement('div');
+  el.className = `toast ${kind === 'error' ? 'error' : 'ok'}`;
+  el.textContent = message;
+  el.addEventListener('click', () => el.remove());
+  box.appendChild(el);
+  setTimeout(() => el.remove(), kind === 'error' ? 10000 : 4500);
+}
+
+// ---------------------------------------------------------------- drag and drop
+
+const drop = document.getElementById('drop');
+let dragDepth = 0;
+const hasFiles = (e) => [...(e.dataTransfer && e.dataTransfer.types) || []].includes('Files');
+addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; drop.hidden = false; });
+addEventListener('dragover', (e) => { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; drop.hidden = true; } });
+addEventListener('drop', async (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  drop.hidden = true;
+  const paths = [...e.dataTransfer.files].map((f) => api.pathOf(f)).filter(Boolean);
+  if (paths.length) render(await api.importPaths(paths));
+});
+
+// ---------------------------------------------------------------- singing portrait
+
+const PORTRAIT_FILES = [
+  { key: 'idle', label: 'Mouth closed', hint: 'The character as it looks most of the time.', required: true },
+  { key: 'talk', label: 'Mouth open', hint: 'The same picture with the mouth wide open.', required: true },
+  { key: 'half', label: 'Mouth half open', hint: 'Optional: makes singing look smoother.' },
+  { key: 'blink', label: 'Eyes closed', hint: 'Optional: for blinking and sleeping.' },
+  { key: 'talkBlink', label: 'Eyes closed, mouth open', hint: 'Optional.' },
+  { key: 'background', label: 'Background', hint: 'Optional: a picture or video behind the character.', video: true },
+];
+const portrait = { files: {} };
+const dialog = document.getElementById('portraitDialog');
+
+function openPortrait() {
+  portrait.files = {};
+  document.getElementById('portraitName').value = '';
+  const box = document.getElementById('portraitFiles');
+  box.textContent = '';
+  for (const def of PORTRAIT_FILES) {
+    const row = document.createElement('div');
+    row.className = 'file-row';
+    row.innerHTML = '<div class="text"><div class="label"></div><div class="hint"></div></div><span class="file-name"></span><button class="btn" type="button">Choose…</button>';
+    row.querySelector('.label').textContent = def.label + (def.required ? '' : '');
+    row.querySelector('.hint').textContent = def.hint;
+    const name = row.querySelector('.file-name');
+    name.textContent = def.required ? 'Required' : '';
+    row.querySelector('button').addEventListener('click', async () => {
+      const file = await api.pickPicture(def.video);
+      if (!file) return;
+      portrait.files[def.key] = file;
+      name.textContent = file.split(/[\\/]/).pop();
+      name.classList.add('set');
+      updatePortrait();
+    });
+    box.appendChild(row);
+  }
+  updatePortrait();
+  dialog.showModal();
+}
+
+function updatePortrait() {
+  document.getElementById('portraitCreate').disabled = !(portrait.files.idle && portrait.files.talk);
+}
+
+document.getElementById('portraitCancel').addEventListener('click', () => dialog.close());
+document.getElementById('portraitForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  dialog.close();
+  render(await api.portrait(document.getElementById('portraitName').value.trim() || 'My singer', portrait.files));
+});
+
+// ---------------------------------------------------------------- options of an added wallpaper
+
+let optionsKey = '';
+
+// "r g b" (Wallpaper Engine, 0–1) or "#rrggbb" (Lively) ⇄ the color picker's "#rrggbb".
+const toHex = (v) => {
+  if (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v)) return v;
+  const parts = String(v || '').trim().split(/\s+/).map(Number);
+  if (parts.length < 3 || parts.some((n) => !Number.isFinite(n))) return '#ffffff';
+  return '#' + parts.slice(0, 3).map((n) => Math.round(Math.max(0, Math.min(1, n)) * 255).toString(16).padStart(2, '0')).join('');
+};
+const fromHex = (hex, like) => (typeof like === 'string' && like.startsWith('#') ? hex
+  : [1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(3)).join(' '));
+
+function updateOptions() {
+  const meta = state.scenes.find((m) => m.id === state.scene);
+  const wrap = document.getElementById('wallpaperOptions');
+  const show = !!(meta && meta.added && meta.options && (meta.type !== 'scene'));
+  wrap.hidden = !show;
+  if (!show) { optionsKey = ''; return; }
+  const key = JSON.stringify([meta.id, meta.type, meta.options, meta.properties]);
+  if (key === optionsKey) return;
+  optionsKey = key;
+  const rows = document.getElementById('optionRows');
+  rows.textContent = '';
+  const set = async (k, v) => render(await api.option(meta.id, k, v));
+  const row = (label, hint, ctl) => {
+    const r = document.createElement('div');
+    r.className = 'row';
+    r.innerHTML = '<div class="text"><div class="label"></div><div class="hint"></div></div>';
+    r.querySelector('.label').textContent = label;
+    if (hint) r.querySelector('.hint').textContent = hint; else r.querySelector('.hint').remove();
+    r.appendChild(ctl);
+    rows.appendChild(r);
+  };
+  const seg = (current, options, onPick) => {
+    const box = document.createElement('div');
+    box.className = 'seg';
+    for (const [value, text] of options) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = text;
+      b.className = value === current ? 'on' : '';
+      b.addEventListener('click', () => onPick(value));
+      box.appendChild(b);
+    }
+    return box;
+  };
+  if (meta.type !== 'web') {
+    row('Effects', "How much of Machina's light show plays over it: light motes and sparks, or the full spectrum halo too.",
+      seg(meta.options.effects, [['off', 'Off'], ['subtle', 'Subtle'], ['full', 'Full']], (v) => set('effects', v)));
+    if (meta.type !== 'portrait' || meta.hasBackground) {
+      row('Fit', 'Fill the screen (the edges may be cropped) or show the whole picture.',
+        seg(meta.options.fit, [['cover', 'Fill'], ['contain', 'Fit']], (v) => set('fit', v)));
+    }
+    return;
+  }
+  // A web wallpaper's own settings (Wallpaper Engine / Lively properties).
+  const props = meta.properties || {};
+  const values = { ...(meta.options.props || {}) };
+  const entries = Object.entries(props).sort((a, b) => (a[1].order ?? 0) - (b[1].order ?? 0));
+  if (!entries.length) {
+    row('No settings', 'This web wallpaper has no settings of its own.', document.createElement('span'));
+    return;
+  }
+  let timer = 0;
+  const save = (k, v, now) => {
+    values[k] = v;
+    clearTimeout(timer);
+    timer = setTimeout(() => api.option(meta.id, 'props', { ...values }).then((s) => { optionsKey = JSON.stringify([meta.id, meta.type, s.scenes.find((m) => m.id === meta.id).options, meta.properties]); state = s; }), now ? 0 : 250);
+  };
+  for (const [k, p] of entries) {
+    const value = k in values ? values[k] : p.value;
+    const type = String(p.type || '').toLowerCase();
+    let ctl;
+    if (type === 'bool' || type === 'checkbox') {
+      ctl = document.createElement('button');
+      ctl.type = 'button';
+      ctl.className = 'switch';
+      ctl.setAttribute('role', 'switch');
+      ctl.setAttribute('aria-checked', String(!!value));
+      ctl.addEventListener('click', () => { const on = ctl.getAttribute('aria-checked') !== 'true'; ctl.setAttribute('aria-checked', String(on)); save(k, on, true); });
+    } else if (type === 'slider') {
+      ctl = document.createElement('input');
+      ctl.type = 'range';
+      ctl.min = p.min ?? 0;
+      ctl.max = p.max ?? 100;
+      ctl.step = p.step ?? (p.fraction ? 0.01 : 1);
+      ctl.value = value;
+      ctl.addEventListener('input', () => save(k, Number(ctl.value)));
+    } else if (type === 'color') {
+      ctl = document.createElement('input');
+      ctl.type = 'color';
+      ctl.value = toHex(value);
+      ctl.addEventListener('input', () => save(k, fromHex(ctl.value, p.value)));
+    } else if ((type === 'combo' || type === 'dropdown') && Array.isArray(p.options)) {
+      ctl = document.createElement('select');
+      for (const o of p.options) {
+        const opt = document.createElement('option');
+        opt.value = JSON.stringify(o.value);
+        opt.textContent = o.label;
+        opt.selected = JSON.stringify(o.value) === JSON.stringify(value);
+        ctl.appendChild(opt);
+      }
+      ctl.addEventListener('change', () => save(k, JSON.parse(ctl.value), true));
+    } else if (type === 'text' || type === 'textinput' || type === 'textbox') {
+      ctl = document.createElement('input');
+      ctl.type = 'text';
+      ctl.value = value ?? '';
+      ctl.addEventListener('input', () => save(k, ctl.value));
+    } else {
+      continue; // file pickers and other kinds are not supported
+    }
+    ctl.classList.add('prop');
+    row(p.text || k, '', ctl);
   }
 }
 
 function updateScenes() {
   buildCards();
+  updateOptions();
   for (const card of document.querySelectorAll('.card')) {
     const on = card.dataset.id === state.scene;
     card.classList.toggle('active', on);
@@ -199,6 +467,8 @@ main.addEventListener('scroll', () => {
 
 buildRows();
 api.onState(render);
+api.onToast(toast);
+document.getElementById('liveBtn').addEventListener('click', () => importWallpaper('live'));
 api.state().then((first) => {
   render(first);
   // Open at a section (settings window loaded with #character, …) once the gallery has its height.
