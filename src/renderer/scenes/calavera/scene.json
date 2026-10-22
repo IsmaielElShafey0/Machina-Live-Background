@@ -1,0 +1,13 @@
+{
+  "id": "calavera",
+  "name": "Calavera: La Voz",
+  "description": "A porcelain sugar-skull serenade, crowned in cempasúchil beneath papel picado and a radiant musical retablo.",
+  "author": "GPT-6 Astra",
+  "hud": { "title": "CALAVERA", "tag": "// LA VOZ", "vocal": "CANTANDO" },
+  "defaultPalette": "marigold",
+  "palettes": [
+    { "id": "marigold", "name": "Marigold", "primary": "#ff981f", "secondary": "#f02b94", "accent": "#26d9c5", "cloth": "#180d23" },
+    { "id": "neon-muerto", "name": "Neon Muerto", "primary": "#ff399c", "secondary": "#20d9fa", "accent": "#9b69ed", "cloth": "#100f25" },
+    { "id": "noche-violeta", "name": "Noche Violeta", "primary": "#a87bed", "secondary": "#ffc95c", "accent": "#24c4af", "cloth": "#1b102e" }
+  ]
+}

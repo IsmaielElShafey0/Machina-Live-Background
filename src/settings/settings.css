@@ -1,0 +1,232 @@
+/* Machina settings window: a dark panel lit by the current palette (--a primary, --b secondary). */
+:root {
+  --a: #00eaff;
+  --b: #ff1f6d;
+  --bg: #07080f;
+  --panel: #0d0f1c;
+  --panel-2: #12152a;
+  --line: rgba(150, 165, 255, 0.11);
+  --line-2: rgba(150, 165, 255, 0.2);
+  --text: #e8ebfa;
+  --muted: #8d93b5;
+  --faint: #5d6286;
+  --radius: 12px;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background:
+    radial-gradient(900px 520px at 0% -8%, color-mix(in srgb, var(--a) 13%, transparent), transparent 70%),
+    radial-gradient(800px 500px at 100% 108%, color-mix(in srgb, var(--b) 10%, transparent), transparent 70%),
+    var(--bg);
+  color: var(--text);
+  font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  overflow: hidden;
+  user-select: none;
+}
+button { font: inherit; color: inherit; }
+
+/* ------------------------------------------------------------- title bar */
+.titlebar {
+  height: 44px;
+  display: flex;
+  align-items: center;
+  padding: 0 18px;
+  -webkit-app-region: drag;
+  border-bottom: 1px solid var(--line);
+}
+.brand { display: flex; align-items: baseline; gap: 12px; }
+.mark { height: 24px; align-self: center; }
+.logo {
+  font: 600 15px/1 "Bahnschrift", "Segoe UI", sans-serif;
+  letter-spacing: 0.34em;
+  color: #fff;
+  text-shadow: 0 0 10px color-mix(in srgb, var(--a) 70%, transparent);
+}
+.tag { font-size: 12px; color: var(--faint); letter-spacing: 0.04em; }
+
+/* ------------------------------------------------------------- layout */
+.shell { display: grid; grid-template-columns: 220px 1fr; height: calc(100% - 44px); }
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 18px 12px;
+  border-right: 1px solid var(--line);
+}
+.side a {
+  color: var(--muted);
+  text-decoration: none;
+  padding: 9px 14px;
+  border-radius: 8px;
+  font-weight: 500;
+  position: relative;
+}
+.side a:hover { color: var(--text); background: rgba(255, 255, 255, 0.03); }
+.side a.active { color: #fff; background: color-mix(in srgb, var(--a) 10%, transparent); }
+.side a.active::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 9px; bottom: 9px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--a);
+  box-shadow: 0 0 10px var(--a);
+}
+
+.now {
+  margin-top: auto;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.now-label { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint); }
+.now-name { margin-top: 6px; font-weight: 600; line-height: 1.25; }
+.now-meta { margin: 4px 0 12px; font-size: 12px; color: var(--muted); }
+.now-meta .dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #3ee08f; box-shadow: 0 0 8px #3ee08f; vertical-align: 1px; }
+.now-meta .dot.off { background: #ffb547; box-shadow: 0 0 8px #ffb547; }
+.now .btn { width: 100%; }
+
+main { overflow-y: auto; padding: 8px 36px 48px; scroll-behavior: smooth; }
+main::-webkit-scrollbar { width: 10px; }
+main::-webkit-scrollbar-thumb { background: rgba(150, 165, 255, 0.14); border-radius: 5px; border: 3px solid var(--bg); }
+section { padding-top: 26px; max-width: 980px; }
+h2 { margin: 0 0 6px; font: 600 22px/1.2 "Segoe UI Variable Display", "Segoe UI", sans-serif; }
+h3 { margin: 26px 0 10px; font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.lede { margin: 0 0 18px; color: var(--muted); }
+
+/* ------------------------------------------------------------- scene cards */
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 0.15s, transform 0.15s, box-shadow 0.15s;
+}
+.card:hover { border-color: var(--line-2); transform: translateY(-2px); }
+.card:focus-visible { outline: 2px solid var(--a); outline-offset: 2px; }
+.card .thumb { aspect-ratio: 16 / 9; width: 100%; object-fit: cover; display: block; background: #000; }
+.card .thumb.fallback { background: radial-gradient(circle at 50% 40%, var(--ca), transparent 55%), radial-gradient(circle at 75% 80%, var(--cb), transparent 50%), #05060c; }
+.card .body { padding: 10px 12px 12px; }
+.card .name { font-weight: 600; }
+.card .desc {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.card.active { border-color: var(--a); box-shadow: 0 0 0 1px var(--a), 0 0 22px color-mix(in srgb, var(--a) 30%, transparent); }
+.card .badge {
+  position: absolute;
+  top: 8px; right: 8px;
+  padding: 2px 8px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: #05060c;
+  background: var(--a);
+  display: none;
+}
+.card.active .badge { display: block; }
+
+/* ------------------------------------------------------------- palettes */
+.palettes { display: flex; flex-wrap: wrap; gap: 10px; }
+.chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 30px;
+  background: var(--panel);
+  cursor: pointer;
+}
+.chip:hover { border-color: var(--line-2); }
+.chip.active { border-color: var(--a); background: color-mix(in srgb, var(--a) 9%, var(--panel)); }
+.chip .sw { display: flex; }
+.chip .sw i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--panel); margin-left: -5px; }
+.chip .sw i:first-child { margin-left: 0; }
+
+/* ------------------------------------------------------------- setting rows */
+.rows { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); margin-top: 14px; }
+.row { display: flex; align-items: center; gap: 24px; padding: 14px 18px; }
+.row + .row { border-top: 1px solid var(--line); }
+.row .text { flex: 1; min-width: 0; }
+.row .label { font-weight: 500; }
+.row .hint { margin-top: 2px; font-size: 12.5px; color: var(--muted); }
+.row.disabled { opacity: 0.45; pointer-events: none; }
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 24px;
+  border-radius: 12px;
+  border: 1px solid var(--line-2);
+  background: #1a1d33;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 3px; left: 3px;
+  width: 16px; height: 16px;
+  border-radius: 50%;
+  background: #9aa0c4;
+  transition: transform 0.15s, background 0.15s;
+}
+.switch[aria-checked="true"] { background: color-mix(in srgb, var(--a) 70%, #000); border-color: var(--a); }
+.switch[aria-checked="true"]::after { transform: translateX(20px); background: #fff; }
+.switch:focus-visible, .seg button:focus-visible, .btn:focus-visible, .chip:focus-visible { outline: 2px solid var(--a); outline-offset: 2px; }
+
+.seg { display: flex; flex: none; padding: 3px; border-radius: 9px; background: #090b16; border: 1px solid var(--line); }
+.seg button {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.seg button:hover { color: var(--text); }
+.seg button.on { background: color-mix(in srgb, var(--a) 18%, #161a30); color: #fff; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--a) 55%, transparent); }
+
+/* ------------------------------------------------------------- buttons */
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+.btn {
+  padding: 8px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  background: var(--panel-2);
+  cursor: pointer;
+  font-weight: 500;
+}
+.btn:hover { border-color: var(--a); }
+.btn.primary { background: color-mix(in srgb, var(--a) 22%, #10132a); border-color: color-mix(in srgb, var(--a) 60%, transparent); color: #fff; }
+.btn.danger:hover { border-color: #ff5a6e; color: #ffb3bd; }
+.foot { margin-top: 22px; font-size: 12px; color: var(--faint); }
+
+@media (max-width: 900px) {
+  .shell { grid-template-columns: 180px 1fr; }
+  main { padding: 8px 22px 40px; }
+  .row { flex-wrap: wrap; gap: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; scroll-behavior: auto !important; }
+}

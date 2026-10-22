@@ -1,0 +1,13 @@
+{
+  "id": "oni",
+  "name": "Oni: Midnight Kagura",
+  "description": "A lacquered warrior spirit chants beneath a lunar spectrum, among shrine lanterns and drifting sakura.",
+  "author": "GPT-6 Astra",
+  "hud": { "title": "ONI", "tag": "// KAGURA", "vocal": "CHANTING" },
+  "defaultPalette": "crimson",
+  "palettes": [
+    { "id": "crimson", "name": "Crimson Shrine", "primary": "#58eee7", "secondary": "#ed5946", "accent": "#f4c56f", "lacquer": "#8d101b", "metal": "#c29446", "hair": "#b9c6cf" },
+    { "id": "ghost", "name": "Ghost Blue", "primary": "#9fddff", "secondary": "#428bd5", "accent": "#d5e9ff", "lacquer": "#101c2a", "metal": "#8dacc4", "hair": "#d7e8f2" },
+    { "id": "gold", "name": "Gold Lacquer", "primary": "#ca94ff", "secondary": "#e9af48", "accent": "#ffda83", "lacquer": "#171019", "metal": "#dca953", "hair": "#9895b2" }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "id": "abyss",
+  "name": "Abyss: The Lure",
+  "description": "A majestic hadal leviathan sings beneath a living lantern, its constellations answering sonar in the dark.",
+  "author": "GPT-6 Astra",
+  "hud": { "title": "ABYSS", "tag": "// LURE", "vocal": "CALLING" },
+  "defaultPalette": "hadal",
+  "palettes": [
+    { "id": "hadal", "name": "Hadal Teal", "primary": "#35e8da", "secondary": "#268edb", "accent": "#ffd68a", "skin": "#102e34", "lip": "#285659" },
+    { "id": "violet", "name": "Violet Trench", "primary": "#bd83ff", "secondary": "#f35fbf", "accent": "#8aeeff", "skin": "#251936", "lip": "#51365b" },
+    { "id": "toxic", "name": "Toxic Bloom", "primary": "#c7f36b", "secondary": "#38c89f", "accent": "#ffb452", "skin": "#202f1d", "lip": "#475a30" }
+  ]
+}

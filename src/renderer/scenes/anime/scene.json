@@ -1,0 +1,53 @@
+{
+  "id": "anime",
+  "name": "Aiko: Neon Idol",
+  "description": "An original virtual idol in an oversized denim jacket and headphones sings on a glass-railed rooftop above a neon city and river; the whole skyline, the rail neon and her headphone LEDs flash with the beat.",
+  "author": "GPT-6 Astra",
+  "hud": {
+    "title": "AIKO",
+    "tag": "// NEON IDOL",
+    "vocal": "SINGING"
+  },
+  "defaultPalette": "sakura",
+  "palettes": [
+    {
+      "id": "sakura",
+      "name": "Sakura Neon",
+      "primary": "#ff73bd",
+      "secondary": "#65e9f4",
+      "accent": "#ffe6a3",
+      "hair": "#33262a",
+      "hairLight": "#6d524b",
+      "hairTip": "#4a3734",
+      "eye": "#86b6e2",
+      "outfit": "#2b3552",
+      "skin": "#f7e4dc"
+    },
+    {
+      "id": "aqua",
+      "name": "Midnight Aqua",
+      "primary": "#64eed8",
+      "secondary": "#ac83ff",
+      "accent": "#edccff",
+      "hair": "#33262a",
+      "hairLight": "#6d524b",
+      "hairTip": "#4a3734",
+      "eye": "#86b6e2",
+      "outfit": "#2b3552",
+      "skin": "#f7e4dc"
+    },
+    {
+      "id": "citrus",
+      "name": "Citrus Pop",
+      "primary": "#ffa04e",
+      "secondary": "#c9f66b",
+      "accent": "#fff0b2",
+      "hair": "#33262a",
+      "hairLight": "#6d524b",
+      "hairTip": "#4a3734",
+      "eye": "#86b6e2",
+      "outfit": "#2b3552",
+      "skin": "#f7e4dc"
+    }
+  ]
+}

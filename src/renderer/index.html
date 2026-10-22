@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:">
+  <title>Machina</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; cursor: none; user-select: none; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    #hud {
+      --hud-a: #00eaff;
+      --hud-b: #ff1f6d;
+      position: fixed;
+      right: 44px;
+      bottom: 92px;
+      font: 11px/1.55 "Cascadia Mono", "Consolas", monospace;
+      letter-spacing: 0.12em;
+      color: var(--hud-a);
+      opacity: 0.78;
+      text-shadow: 0 0 6px var(--hud-a);
+      white-space: pre;
+      pointer-events: none;
+      border-right: 2px solid var(--hud-a);
+      padding: 4px 12px 4px 0;
+      text-align: right;
+    }
+    #hud .t { font-size: 13px; font-weight: 700; color: #fff; text-shadow: 0 0 8px var(--hud-a); }
+    #hud .t span, #hud b { color: var(--hud-b); text-shadow: 0 0 6px var(--hud-b); font-weight: 400; }
+    #hud .dim { opacity: 0.55; }
+    #fade { position: fixed; inset: 0; background: #000; pointer-events: none; transition: opacity 1.6s ease; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../../node_modules/three/build/three.module.js",
+        "three/addons/": "../../node_modules/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="hud"></div>
+  <div id="fade"></div>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

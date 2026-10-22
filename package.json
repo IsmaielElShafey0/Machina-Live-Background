@@ -1,0 +1,104 @@
+{
+  "name": "machina",
+  "productName": "Machina",
+  "version": "1.1.0",
+  "description": "Audio-reactive live wallpaper for Windows: singing characters in animated worlds",
+  "main": "src/main/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "stop": "electron . --quit",
+    "preview": "electron . --window",
+    "demo": "electron . --window --demo",
+    "build:native": "native\\build-native.cmd",
+    "build:icon": "node scripts/make-icon.js",
+    "shortcuts": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-shortcuts.ps1",
+    "postinstall": "native\\build-native.cmd && node scripts/make-icon.js",
+    "build:thumbs": "node scripts/make-thumbs.js",
+    "dist": "electron-builder --win nsis --x64",
+    "dist:dir": "electron-builder --win dir --x64"
+  },
+  "dependencies": {
+    "koffi": "^3.3.2",
+    "three": "^0.186.1"
+  },
+  "devDependencies": {
+    "electron": "^44.5.1",
+    "electron-builder": "^26.15.3"
+  },
+  "author": {
+    "name": "Machina"
+  },
+  "build": {
+    "appId": "com.machina.wallpaper",
+    "productName": "Machina",
+    "copyright": "Machina",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "electronVersion": "44.5.1",
+    "electronDist": "node_modules/electron/dist",
+    "npmRebuild": false,
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/koffi/**",
+      "node_modules/@koromix/**"
+    ],
+    "files": [
+      "package.json",
+      "src/**/*",
+      "assets/**/*",
+      "!src/renderer/scenes/**/{NOTES,README}.md",
+      "!src/renderer/scenes/**/*.{ps1,mjs}",
+      "!node_modules/three/src/**",
+      "!node_modules/three/build/{three.cjs,three.tsl.js,three.webgpu.js,three.webgpu.nodes.js}",
+      "!node_modules/**/{README,CHANGELOG}.md",
+      "!node_modules/koffi/doc/**",
+      {
+        "from": "node_modules/three/examples/jsm",
+        "to": "node_modules/three/examples/jsm",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "extraResources": [
+      {
+        "from": "bin/machina-loopback.exe",
+        "to": "bin/machina-loopback.exe"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico",
+      "executableName": "Machina"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Machina",
+      "runAfterFinish": true,
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "uninstallDisplayName": "Machina live wallpaper",
+      "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh",
+      "artifactName": "Machina-Setup-${version}.exe"
+    },
+    "electronLanguages": [
+      "en-US"
+    ]
+  }
+}

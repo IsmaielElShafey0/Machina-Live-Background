@@ -1,0 +1,13 @@
+{
+  "id": "dragon",
+  "name": "Draco: Ember Wyrm",
+  "description": "An ancient obsidian dragon sings through a molten throat, crowned by horns and a living runic spectrum above a volcanic night.",
+  "author": "GPT-6 Astra",
+  "hud": { "title": "DRACO", "tag": "// EMBER-01", "vocal": "ROARING" },
+  "defaultPalette": "inferno",
+  "palettes": [
+    { "id": "inferno", "name": "Inferno", "primary": "#ff8e32", "secondary": "#da223d", "accent": "#ffe6a3", "armor": "#3b252b", "horn": "#bbaa88", "membrane": "#3b101e" },
+    { "id": "frost", "name": "Frost Wyrm", "primary": "#69dfff", "secondary": "#487de8", "accent": "#e2faff", "armor": "#2d4556", "horn": "#cedde1", "membrane": "#182e4a" },
+    { "id": "void", "name": "Void Drake", "primary": "#b973ff", "secondary": "#5fde63", "accent": "#d9f985", "armor": "#352743", "horn": "#b0b49c", "membrane": "#251737" }
+  ]
+}

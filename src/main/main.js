@@ -1,0 +1,663 @@
+'use strict';
+
+const { app, BrowserWindow, Tray, Menu, screen, session, desktopCapturer, ipcMain, nativeImage, powerMonitor, shell: electronShell } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+
+const args = process.argv.slice(1);
+const flag = (name) => args.some((a) => a === `--${name}` || a.startsWith(`--${name}=`));
+const flagValue = (name) => {
+  const hit = args.find((a) => a.startsWith(`--${name}=`));
+  return hit ? hit.slice(name.length + 3) : null;
+};
+
+const SNAPSHOT = flagValue('snapshot');
+const SNAPSHOT_AT = Number(flagValue('at')) || 3.4;
+const SCENE_FLAG = flagValue('scene');
+const PALETTE_FLAG = flagValue('palette');
+// Snapshot canvas size (--size=2560x1080) to check how scenes fill other screen shapes.
+const SNAPSHOT_SIZE = (flagValue('size') || '1920x1080').split('x').map((v) => Math.max(64, Math.round(Number(v)) || 0));
+const WINDOWED = flag('window') || !!SNAPSHOT || process.platform !== 'win32';
+const DEMO = flag('demo') || !!SNAPSHOT;
+// Windows starts Machina at sign-in with --autostart (see loginItemOptions): the wallpaper only, no windows.
+const AUTOSTART = flag('autostart');
+
+// Snapshot runs are throwaway and may run several at once next to the live wallpaper: give each its
+// own profile (no cache lock fights, default settings).
+const SNAPSHOT_PROFILE = SNAPSHOT ? path.join(os.tmpdir(), 'machina-snapshots', String(process.pid)) : null;
+if (SNAPSHOT_PROFILE) {
+  app.setPath('userData', SNAPSHOT_PROFILE);
+  app.commandLine.appendSwitch('disable-gpu-shader-disk-cache'); // scripts/snapshot.js deletes the profile
+}
+
+// A wallpaper is never focused and sits under the icon layer; keep Chromium from throttling it.
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+
+// Installed builds share the installer's identity (shortcuts, taskbar, the "Start with Windows" entry).
+if (app.isPackaged && process.platform === 'win32') app.setAppUserModelId('com.machina.wallpaper');
+
+// One wallpaper at a time. A second launch forwards its argv (--quit / --reload) to the first one.
+const GOT_LOCK = !!SNAPSHOT || app.requestSingleInstanceLock();
+if (!GOT_LOCK || flag('quit')) app.exit(0);
+
+const desktop = process.platform === 'win32' ? require('./desktop') : null;
+const { Loopback, helperPath } = require('./loopback');
+const ROOT = path.join(__dirname, '..', '..');
+// The .ico carries every size from 16 px up (tray sizes show the gear alone), so Windows picks a sharp
+// one for each display scale instead of shrinking the 256 px PNG.
+const APP_ICON = path.join(ROOT, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
+
+// ---------------------------------------------------------------- settings
+
+const DEFAULTS = {
+  scene: 'machina',
+  palettes: {}, // per scene: { [sceneId]: paletteId }
+  quality: 'high',
+  fps: 60,
+  sensitivity: 1,
+  followMouse: true,
+  pauseWhenCovered: true,
+  hud: true,
+  paused: false,
+  allowSleep: true, // the character falls asleep (standby) after a stretch of silence
+  sleepAfter: 20, // seconds of silence before standby
+};
+
+const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
+let settings = { ...DEFAULTS };
+
+let firstRun = false;
+function loadSettings() {
+  firstRun = !fs.existsSync(settingsFile());
+  try {
+    settings = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) };
+  } catch {
+    settings = { ...DEFAULTS };
+  }
+  // v1 stored the Machina color theme as "theme".
+  if (settings.theme && !settings.palettes.machina) settings.palettes = { ...settings.palettes, machina: settings.theme };
+  delete settings.theme;
+}
+
+// ---------------------------------------------------------------- scenes
+
+const SCENES_DIR = path.join(ROOT, 'src', 'renderer', 'scenes');
+let scenes = new Map();
+
+// Every folder in src/renderer/scenes with a valid scene.json is a selectable scene.
+function scanScenes() {
+  const found = new Map();
+  for (const dir of fs.readdirSync(SCENES_DIR, { withFileTypes: true })) {
+    if (!dir.isDirectory()) continue;
+    const file = path.join(SCENES_DIR, dir.name, 'scene.json');
+    try {
+      const meta = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!meta.id || meta.id !== dir.name || !Array.isArray(meta.palettes) || !meta.palettes.length) throw new Error('needs id (= folder name) and palettes');
+      if (!fs.existsSync(path.join(SCENES_DIR, dir.name, 'index.js'))) throw new Error('missing index.js');
+      if (meta.hidden && !SCENE_FLAG) continue;
+      found.set(meta.id, meta);
+    } catch (err) {
+      if (fs.existsSync(file) || process.env.MACHINA_DEBUG) console.error(`[machina] skipping scene "${dir.name}": ${err.message}`);
+    }
+  }
+  const ordered = [...found.values()].sort((a, b) => (a.id === 'machina' ? -1 : b.id === 'machina' ? 1 : a.name.localeCompare(b.name)));
+  scenes = new Map(ordered.map((m) => [m.id, m]));
+}
+
+const currentScene = () => scenes.get(SCENE_FLAG) || scenes.get(settings.scene) || scenes.get('machina');
+
+function currentPalette(meta = currentScene()) {
+  const id = (meta.id === currentScene().id && PALETTE_FLAG) || settings.palettes[meta.id] || meta.defaultPalette;
+  return meta.palettes.find((p) => p.id === id) || meta.palettes[0];
+}
+
+function rendererSettings() {
+  const meta = currentScene();
+  return {
+    ...settings,
+    covered: covered || locked,
+    nativeAudio: !!(loopback && loopback.proc),
+    sceneMeta: meta,
+    palette: currentPalette(meta),
+    fallbackMeta: scenes.get('machina'),
+  };
+}
+
+function saveSettings() {
+  try {
+    fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
+    fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2));
+  } catch (err) {
+    console.error('[machina] could not save settings:', err.message);
+  }
+}
+
+function setSetting(key, value) {
+  settings[key] = value;
+  saveSettings();
+  broadcast('settings', rendererSettings());
+  rebuildTray();
+  notifySettingsWindow();
+}
+
+function setPalette(sceneId, paletteId) {
+  setSetting('palettes', { ...settings.palettes, [sceneId]: paletteId });
+}
+
+// ---------------------------------------------------------------- windows
+
+let win = null;
+let shell = null;
+let tray = null;
+let quitting = false;
+let covered = false; // a maximized/fullscreen app hides the desktop
+let locked = false; // session locked or PC asleep
+const hidden = () => covered || locked || settings.paused;
+let watchdog = null;
+
+const broadcast = (channel, payload) => {
+  if (!win || win.isDestroyed() || win.webContents.isDestroyed() || win.webContents.isLoading()) return;
+  try {
+    win.webContents.send(channel, payload);
+  } catch {
+    // renderer is reloading or tearing down
+  }
+};
+
+const targetDisplay = () => screen.getPrimaryDisplay();
+const physicalBounds = (display) => screen.dipToScreenRect(null, display.bounds);
+
+function createWindow() {
+  const display = targetDisplay();
+  const windowed = WINDOWED;
+  win = new BrowserWindow({
+    x: windowed ? undefined : display.bounds.x,
+    y: windowed ? undefined : display.bounds.y,
+    width: SNAPSHOT ? SNAPSHOT_SIZE[0] : windowed ? 1600 : display.bounds.width,
+    height: SNAPSHOT ? SNAPSHOT_SIZE[1] : windowed ? 900 : display.bounds.height,
+    useContentSize: true,
+    show: false,
+    frame: windowed && !SNAPSHOT,
+    thickFrame: windowed, // a frameless window keeps an invisible 8px resize border otherwise
+    resizable: windowed,
+    skipTaskbar: !windowed,
+    focusable: windowed,
+    backgroundColor: '#000000',
+    title: 'Machina',
+    icon: APP_ICON,
+    autoHideMenuBar: true,
+    paintWhenInitiallyHidden: true,
+    enableLargerThanScreen: !!SNAPSHOT,
+    webPreferences: {
+      offscreen: !!SNAPSHOT, // snapshots render without ever showing a window
+      preload: path.join(__dirname, 'preload.js'),
+      backgroundThrottling: false,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      additionalArguments: [
+        `--machina-demo=${DEMO ? 1 : 0}`,
+        `--machina-snapshot=${SNAPSHOT ? 1 : 0}`,
+        `--machina-at=${SNAPSHOT_AT}`,
+        `--machina-wallpaper=${windowed ? 0 : 1}`,
+      ],
+    },
+  });
+  win.setMenu(null);
+  if (SNAPSHOT) {
+    win.webContents.setFrameRate(60);
+    // Windows clamps new windows to the screen; an offscreen snapshot may be any size (--size).
+    win.setContentSize(SNAPSHOT_SIZE[0], SNAPSHOT_SIZE[1]);
+  }
+  win.loadFile(path.join(ROOT, 'src', 'renderer', 'index.html'), { hash: flagValue('view') || '' });
+
+  win.webContents.on('console-message', (event) => {
+    if (event.level === 'error' || event.level === 'warning' || process.env.MACHINA_DEBUG) {
+      console.log(`[renderer:${event.level}] ${event.message}`);
+    }
+  });
+  win.webContents.on('render-process-gone', (_e, details) => {
+    console.error('[machina] renderer gone:', details.reason);
+    if (!quitting) setTimeout(() => win && !win.isDestroyed() && win.reload(), 1500);
+  });
+
+  win.once('ready-to-show', () => {
+    if (windowed) {
+      if (!SNAPSHOT) win.show();
+      return;
+    }
+    embed();
+  });
+
+  win.on('closed', () => {
+    win = null;
+    shell = null;
+    // Explorer restarting destroys its children (us). Come back once it is up again.
+    if (!quitting && !WINDOWED) setTimeout(createWindow, 2500);
+  });
+}
+
+function embed() {
+  if (!win || win.isDestroyed()) return;
+  shell = desktop.attach(win);
+  if (!shell) {
+    console.error('[machina] could not find the desktop layer, retrying');
+    setTimeout(embed, 2000);
+    return;
+  }
+  // Electron still believes the (never shown) window is hidden, which stops requestAnimationFrame.
+  // Now that it lives inside the desktop, showing it cannot pop anything onto the screen.
+  win.showInactive();
+  place();
+  console.log('[machina] attached:', shell.mode, JSON.stringify(desktop.describe(win)));
+}
+
+function place() {
+  if (!win || win.isDestroyed()) return;
+  const display = targetDisplay();
+  if (WINDOWED) return;
+  if (!shell) return;
+  desktop.place(win, shell, physicalBounds(display));
+  desktop.restack(win, shell);
+}
+
+function startWatchers() {
+  // Cursor → head tracking. The wallpaper never receives mouse input, so poll.
+  let last = '';
+  setInterval(() => {
+    if (!win || win.isDestroyed() || !settings.followMouse || hidden()) return;
+    const p = screen.getCursorScreenPoint();
+    const b = WINDOWED ? win.getContentBounds() : targetDisplay().bounds;
+    const nx = ((p.x - b.x) / b.width) * 2 - 1;
+    const ny = ((p.y - b.y) / b.height) * 2 - 1;
+    const key = `${nx.toFixed(3)},${ny.toFixed(3)}`;
+    if (key !== last) {
+      last = key;
+      broadcast('cursor', { x: nx, y: ny });
+    }
+  }, 33);
+
+  // Stop rendering while a maximized / fullscreen app hides the desktop; re-attach if Explorer reset.
+  watchdog = setInterval(() => {
+    if (!win || win.isDestroyed() || WINDOWED) return;
+    const now = settings.pauseWhenCovered && !process.env.MACHINA_NOPAUSE && desktop.isMonitorCovered(physicalBounds(targetDisplay()));
+    if (now !== covered) {
+      covered = now;
+      console.log(`[machina] desktop ${covered ? 'covered by a maximized/fullscreen app, pausing' : 'visible, resuming'}`);
+      broadcast('covered', covered || locked);
+    }
+    if (shell && !desktop.isAttached(win, shell)) embed();
+  }, 1000);
+
+  screen.on('display-metrics-changed', place);
+  screen.on('display-added', place);
+  screen.on('display-removed', place);
+  const setLocked = (value) => {
+    locked = value;
+    broadcast('covered', covered || locked);
+  };
+  powerMonitor.on('lock-screen', () => setLocked(true));
+  powerMonitor.on('suspend', () => setLocked(true));
+  powerMonitor.on('unlock-screen', () => setLocked(false));
+  powerMonitor.on('resume', () => setLocked(false));
+}
+
+// ---------------------------------------------------------------- system audio
+
+let loopback = null;
+
+function startNativeLoopback() {
+  if (process.platform !== 'win32' || DEMO) return false;
+  loopback = new Loopback(helperPath(ROOT, app.isPackaged), (rate, samples) => {
+    if (hidden()) return;
+    broadcast('pcm', { rate, samples });
+  });
+  return loopback.start();
+}
+
+function enableLoopbackCapture() {
+  // getDisplayMedia() in the renderer resolves to the primary screen plus WASAPI loopback audio,
+  // i.e. everything the speakers play. No picker, no prompt.
+  session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+    try {
+      const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+      callback({ video: sources[0], audio: 'loopback' });
+    } catch (err) {
+      console.error('[machina] display media failed:', err.message);
+      callback({});
+    }
+  });
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'media' || permission === 'display-capture'));
+}
+
+// ---------------------------------------------------------------- tray
+
+const QUALITIES = [
+  ['ultra', 'Ultra'],
+  ['high', 'High'],
+  ['balanced', 'Balanced'],
+  ['battery', 'Battery saver'],
+];
+
+function rebuildTray() {
+  if (!tray) return;
+  const radio = (list, key) => list.map(([value, label]) => ({
+    label, type: 'radio', checked: settings[key] === value, click: () => setSetting(key, value),
+  }));
+  const startup = startupOn();
+  const meta = currentScene();
+  const palette = currentPalette(meta);
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: `MACHINA · ${meta.name}`, enabled: false },
+    { label: 'Open settings…', click: () => openSettings() },
+    { type: 'separator' },
+    { label: settings.paused ? 'Resume' : 'Pause', click: () => setSetting('paused', !settings.paused) },
+    {
+      label: 'Scene',
+      submenu: [...scenes.values()].map((m) => ({
+        label: m.name, type: 'radio', checked: m.id === meta.id, click: () => setSetting('scene', m.id),
+      })).concat([{ type: 'separator' }, { label: 'Rescan scenes', click: () => { scanScenes(); rebuildTray(); notifySettingsWindow(); } }]),
+    },
+    {
+      label: 'Colors',
+      submenu: meta.palettes.map((p) => ({
+        label: p.name || p.id, type: 'radio', checked: p.id === palette.id, click: () => setPalette(meta.id, p.id),
+      })),
+    },
+    { label: 'Quality', submenu: radio(QUALITIES, 'quality') },
+    { label: 'Frame rate', submenu: radio([[30, '30 fps'], [60, '60 fps'], [120, '120 fps']], 'fps') },
+    { label: 'Audio sensitivity', submenu: radio([[0.6, 'Low'], [1, 'Normal'], [1.6, 'High'], [2.4, 'Maximum']], 'sensitivity') },
+    { type: 'separator' },
+    { label: 'Follow mouse cursor', type: 'checkbox', checked: settings.followMouse, click: (i) => setSetting('followMouse', i.checked) },
+    { label: 'Fall asleep when quiet', type: 'checkbox', checked: settings.allowSleep !== false, click: (i) => setSetting('allowSleep', i.checked) },
+    { label: 'HUD overlay', type: 'checkbox', checked: settings.hud, click: (i) => setSetting('hud', i.checked) },
+    { label: 'Pause behind fullscreen apps', type: 'checkbox', checked: settings.pauseWhenCovered, click: (i) => setSetting('pauseWhenCovered', i.checked) },
+    {
+      label: 'Start with Windows', type: 'checkbox', checked: startup,
+      click: (i) => setStartup(i.checked),
+    },
+    { type: 'separator' },
+    { label: 'Reload', click: () => win && !win.isDestroyed() && win.reload() },
+    { label: 'Quit Machina', click: () => app.quit() },
+  ]));
+}
+
+// The sign-in entry passes --autostart, so Windows starting Machina never opens the settings window.
+// Unpackaged runs go through electron.exe and need the app folder as an argument; both paths can
+// contain spaces, so they are quoted.
+function loginItemOptions() {
+  return app.isPackaged ? { args: ['--autostart'] } : { path: `"${process.execPath}"`, args: [`"${ROOT}"`, '--autostart'] };
+}
+
+// On when Windows will start Machina at sign-in: the entry exists and Startup apps has it switched on.
+function startupOn() {
+  const login = app.getLoginItemSettings(loginItemOptions());
+  return login.openAtLogin && login.executableWillLaunchAtLogin;
+}
+
+// Entries written before --autostart existed start plain Machina.exe. Rewrite them in place and keep
+// whether Windows has the entry switched on (Settings → Apps → Startup, Task Manager).
+function upgradeLoginItem() {
+  if (!app.isPackaged || process.platform !== 'win32') return;
+  const old = app.getLoginItemSettings();
+  if (!old.openAtLogin) return;
+  app.setLoginItemSettings({ ...loginItemOptions(), openAtLogin: true, enabled: old.executableWillLaunchAtLogin });
+}
+
+function createTray() {
+  const icon = nativeImage.createFromPath(APP_ICON);
+  tray = new Tray(process.platform === 'win32' ? icon : icon.resize({ width: 16, height: 16 }));
+  tray.setToolTip('Machina — live wallpaper (click for settings)');
+  tray.on('click', () => openSettings());
+  rebuildTray();
+}
+
+// ---------------------------------------------------------------- settings window
+
+// A regular window with every option of the tray menu (and a few more), for people who prefer a
+// GUI. It talks to this process over the settings:* channels and follows changes made elsewhere.
+let settingsWin = null;
+
+// `snapshot` must be exactly true: tray and menu handlers pass event objects as their first argument.
+function openSettings(snapshot = false) {
+  snapshot = snapshot === true;
+  if (settingsWin && !settingsWin.isDestroyed()) {
+    if (settingsWin.isMinimized()) settingsWin.restore();
+    settingsWin.show();
+    settingsWin.focus();
+    return;
+  }
+  settingsWin = new BrowserWindow({
+    width: 1080,
+    height: 760,
+    minWidth: 780,
+    minHeight: 560,
+    show: false,
+    title: 'Machina Settings',
+    backgroundColor: '#07080f',
+    icon: APP_ICON,
+    autoHideMenuBar: true,
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#07080f', symbolColor: '#c9d1f5', height: 44 },
+    webPreferences: {
+      preload: path.join(__dirname, 'settings-preload.js'),
+      offscreen: snapshot, // --snapshot=… --settings captures this window instead of the wallpaper
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  settingsWin.setMenu(null);
+  settingsWin.loadFile(path.join(ROOT, 'src', 'settings', 'index.html'), { hash: snapshot ? flagValue('view') || '' : '' });
+  if (snapshot) {
+    settingsWin.webContents.once('did-finish-load', () => setTimeout(async () => {
+      const image = await settingsWin.webContents.capturePage();
+      fs.writeFileSync(path.resolve(SNAPSHOT), /\.jpe?g$/i.test(SNAPSHOT) ? image.toJPEG(88) : image.toPNG());
+      console.log(`[machina] settings snapshot saved: ${path.resolve(SNAPSHOT)} ${JSON.stringify(image.getSize())}`);
+      quitting = true;
+      app.quit();
+    }, 1500));
+    return;
+  }
+  settingsWin.once('ready-to-show', () => settingsWin && settingsWin.show());
+  settingsWin.on('closed', () => { settingsWin = null; });
+}
+
+function settingsState() {
+  const meta = currentScene();
+  return {
+    settings,
+    scene: meta.id,
+    palette: currentPalette(meta).id,
+    scenes: [...scenes.values()].map((m) => ({
+      id: m.id,
+      name: m.name,
+      description: m.description || '',
+      palettes: m.palettes.map((p) => ({ id: p.id, name: p.name || p.id, primary: p.primary, secondary: p.secondary, accent: p.accent })),
+      thumb: fs.existsSync(path.join(SCENES_DIR, m.id, 'thumb.jpg')),
+    })),
+    startup: startupOn(),
+    audio: loopback && loopback.proc ? 'system audio' : 'browser capture',
+    version: app.getVersion(),
+  };
+}
+
+function notifySettingsWindow() {
+  if (!settingsWin || settingsWin.isDestroyed() || settingsWin.webContents.isLoading()) return;
+  settingsWin.webContents.send('settings:state', settingsState());
+}
+
+function setStartup(on) {
+  app.setLoginItemSettings({ ...loginItemOptions(), openAtLogin: !!on });
+  rebuildTray();
+  notifySettingsWindow();
+}
+
+// Only known settings with sane values get through from the settings window.
+const SETTING_RULES = {
+  quality: (v) => QUALITIES.some(([q]) => q === v),
+  fps: (v) => [30, 60, 120].includes(v),
+  sensitivity: (v) => [0.6, 1, 1.6, 2.4].includes(v),
+  sleepAfter: (v) => [10, 20, 60, 300].includes(v),
+  followMouse: (v) => typeof v === 'boolean',
+  hud: (v) => typeof v === 'boolean',
+  pauseWhenCovered: (v) => typeof v === 'boolean',
+  paused: (v) => typeof v === 'boolean',
+  allowSleep: (v) => typeof v === 'boolean',
+};
+
+ipcMain.handle('settings:state', () => settingsState());
+ipcMain.handle('settings:set', (_e, key, value) => {
+  if (key === 'scene') {
+    if (scenes.has(value)) setSetting('scene', value);
+  } else if (key === 'palette') {
+    const meta = currentScene();
+    if (meta.palettes.some((p) => p.id === value)) setPalette(meta.id, value);
+  } else if (key === 'startup') {
+    setStartup(value);
+  } else if (SETTING_RULES[key] && SETTING_RULES[key](value)) {
+    setSetting(key, value);
+  }
+  return settingsState();
+});
+ipcMain.handle('settings:action', (_e, name) => {
+  if (name === 'reload' && win && !win.isDestroyed()) win.reload();
+  else if (name === 'rescan') { scanScenes(); rebuildTray(); }
+  else if (name === 'folder') electronShell.openPath(path.dirname(settingsFile()));
+  else if (name === 'quit') app.quit();
+  return settingsState();
+});
+
+// ---------------------------------------------------------------- lifecycle
+
+ipcMain.handle('get-settings', () => rendererSettings());
+ipcMain.on('log', (_e, msg) => console.log(`[renderer] ${msg}`));
+ipcMain.on('ready-for-snapshot', async () => {
+  if (!SNAPSHOT || !win) return;
+  const file = path.resolve(SNAPSHOT);
+  // --crop=x,y,w,h (fractions of the frame) keeps one region at full resolution, e.g. the hair.
+  const crop = (flagValue('crop') || '').split(',').map(Number);
+  let shot = await win.webContents.capturePage();
+  if (crop.length === 4 && crop.every((v) => v >= 0 && v <= 1)) {
+    const { width, height } = shot.getSize();
+    shot = shot.crop({ x: Math.round(crop[0] * width), y: Math.round(crop[1] * height), width: Math.round(crop[2] * width), height: Math.round(crop[3] * height) });
+  }
+  const { image, data } = encodeSnapshot(shot, file);
+  fs.writeFileSync(file, data);
+  console.log(`[machina] snapshot saved: ${file} ${JSON.stringify(image.getSize())} ${Math.round(data.length / 1024)} KB`);
+  console.log(describeSnapshot(image));
+  quitting = true;
+  app.quit();
+});
+
+// Agents view their working snapshots, and every image they view is re-uploaded with each later
+// model request, so only the deliverables (docs/SCENES.md section 6: files directly in
+// shots/<id>/) keep full size. Working shots are scaled down, and saved as JPEG when named .jpg.
+const DELIVERABLE = /^(full|mouth-open|mouth-closed|standby|palette-[a-z0-9_-]+)\.png$/;
+const WORKING_WIDTH = 960;
+
+function encodeSnapshot(image, file) {
+  const deliverable = DELIVERABLE.test(path.basename(file)) && path.basename(path.dirname(path.dirname(file))) === 'shots';
+  if (deliverable) return { image, data: image.toPNG() };
+  const small = !deliverable && image.getSize().width > WORKING_WIDTH ? image.resize({ width: WORKING_WIDTH, quality: 'best' }) : image;
+  return { image: small, data: /\.jpe?g$/i.test(file) ? small.toJPEG(82) : small.toPNG() };
+}
+
+// Text summary of a snapshot for agents that work without viewing images: overall brightness,
+// clipped (blown-out) and near-black share, average color, and a coarse brightness map whose
+// characters run from darkest to brightest.
+function describeSnapshot(image) {
+  const COLS = 48, ROWS = 18, RAMP = ' .:-=+*#%@';
+  const small = image.resize({ width: COLS * 8, quality: 'good' });
+  const { width, height } = small.getSize();
+  const px = small.toBitmap(); // BGRA
+  const cells = new Float64Array(COLS * ROWS), counts = new Uint32Array(COLS * ROWS);
+  let sum = 0, clipped = 0, black = 0, r = 0, g = 0, b = 0;
+  for (let y = 0; y < height; y++) {
+    const rowBase = Math.min(ROWS - 1, Math.floor((y * ROWS) / height)) * COLS;
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      const l = 0.0722 * px[i] + 0.7152 * px[i + 1] + 0.2126 * px[i + 2];
+      b += px[i]; g += px[i + 1]; r += px[i + 2]; sum += l;
+      if (l > 245) clipped++;
+      if (l < 12) black++;
+      const c = rowBase + Math.min(COLS - 1, Math.floor((x * COLS) / width));
+      cells[c] += l; counts[c]++;
+    }
+  }
+  const n = width * height, pct = (v) => `${((100 * v) / n).toFixed(1)}%`;
+  const lines = [`snapshot-image luma=${Math.round(sum / n)} clipped=${pct(clipped)} black=${pct(black)} avgRGB=${[r, g, b].map((v) => Math.round(v / n)).join(',')}`];
+  for (let row = 0; row < ROWS; row++) {
+    let s = '';
+    for (let col = 0; col < COLS; col++) {
+      const k = row * COLS + col;
+      s += RAMP[Math.min(9, Math.round(Math.sqrt(cells[k] / counts[k] / 255) * 9))];
+    }
+    lines.push(`|${s}|`);
+  }
+  return lines.join('\n');
+}
+
+app.on('second-instance', (_event, argv) => {
+  if (argv.includes('--quit')) {
+    app.quit();
+    return;
+  }
+  if (argv.includes('--reload')) {
+    if (win && !win.isDestroyed()) win.reload();
+    return;
+  }
+  // Another copy started by Windows at sign-in (say an installed and a dev build both set to start)
+  // stays quiet: the wallpaper is already running.
+  if (argv.includes('--autostart')) return;
+  // Launching Machina again (or the "Machina Settings" shortcut, --settings) opens the settings window.
+  openSettings();
+});
+
+app.whenReady().then(() => {
+  loadSettings();
+  scanScenes();
+  if (SNAPSHOT) settings = { ...settings, ...snapshotOverrides() };
+  if (SNAPSHOT && flag('settings')) {
+    openSettings(true);
+    return;
+  }
+  enableLoopbackCapture();
+  startNativeLoopback();
+  createWindow();
+  if (!SNAPSHOT) {
+    upgradeLoginItem();
+    createTray();
+    startWatchers();
+    // The settings window opens on request (--settings) and on the very first run, never when Windows
+    // starts Machina at sign-in. Saving the defaults marks the first run as done, even if no option
+    // ever gets changed.
+    const welcome = firstRun && !AUTOSTART;
+    if (flag('settings') || welcome) openSettings();
+    if (welcome) saveSettings();
+  }
+});
+
+function snapshotOverrides() {
+  const out = {};
+  out.hud = !flag('nohud');
+  out.followMouse = false;
+  return out;
+}
+
+app.on('before-quit', () => {
+  quitting = true;
+  clearInterval(watchdog);
+  if (loopback) loopback.stop();
+  if (win && !win.isDestroyed()) win.destroy();
+  if (desktop && shell && shell.mode === 'legacy') desktop.refreshWallpaper();
+});
+
+app.on('window-all-closed', () => {
+  if (quitting || WINDOWED) app.quit();
+});

@@ -1,0 +1,15 @@
+{
+  "id": "machina",
+  "name": "Machina: Cyber Mech",
+  "description": "MX-07, a neon-trimmed combat mech with an LED visor face, hinged steel jaw and speaker chest.",
+  "author": "Claude",
+  "hud": { "title": "MACHINA", "tag": "// MX-07", "vocal": "VOCALIZING" },
+  "defaultPalette": "neon",
+  "palettes": [
+    { "id": "neon", "name": "Neon Noir", "primary": "#00eaff", "secondary": "#ff1f6d", "accent": "#ffe600", "paint": "#33060f" },
+    { "id": "toxic", "name": "Toxic", "primary": "#3dff3a", "secondary": "#f2ff00", "accent": "#00ffb0", "paint": "#18300f" },
+    { "id": "inferno", "name": "Inferno", "primary": "#ff7a00", "secondary": "#ff1530", "accent": "#ffd23a", "paint": "#3a0d05" },
+    { "id": "ice", "name": "Glacier", "primary": "#8af6ff", "secondary": "#3c7dff", "accent": "#ffffff", "paint": "#14243d" },
+    { "id": "synth", "name": "Synthwave", "primary": "#c13bff", "secondary": "#ff2fd0", "accent": "#2ee6ff", "paint": "#26093f" }
+  ]
+}

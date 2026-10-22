@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:">
+  <title>Machina Settings</title>
+  <link rel="stylesheet" href="settings.css">
+</head>
+<body>
+  <header class="titlebar">
+    <div class="brand"><img class="mark" src="../../assets/logo.svg" alt=""><span class="logo">MACHINA</span><span class="tag">live wallpaper</span></div>
+  </header>
+
+  <div class="shell">
+    <nav class="side" aria-label="Sections">
+      <a href="#scene" class="active">Scene</a>
+      <a href="#character">Character</a>
+      <a href="#display">Display</a>
+      <a href="#general">General</a>
+
+      <div class="now">
+        <div class="now-label">Now showing</div>
+        <div class="now-name" id="nowName">…</div>
+        <div class="now-meta" id="nowMeta"></div>
+        <button id="pauseBtn" class="btn primary" type="button">Pause</button>
+      </div>
+    </nav>
+
+    <main id="main">
+      <section id="scene">
+        <h2>Scene</h2>
+        <p class="lede">Each scene is a whole world with its own singer. Your pick shows on the desktop right away.</p>
+        <div class="cards" id="cards"></div>
+        <h3>Colors</h3>
+        <div class="palettes" id="palettes"></div>
+      </section>
+
+      <section id="character">
+        <h2>Character</h2>
+        <div class="rows" data-group="character"></div>
+      </section>
+
+      <section id="display">
+        <h2>Display</h2>
+        <div class="rows" data-group="display"></div>
+      </section>
+
+      <section id="general">
+        <h2>General</h2>
+        <div class="rows" data-group="general"></div>
+        <div class="actions">
+          <button class="btn" type="button" data-action="reload">Reload wallpaper</button>
+          <button class="btn" type="button" data-action="rescan">Rescan scenes</button>
+          <button class="btn" type="button" data-action="folder">Open settings folder</button>
+          <button class="btn danger" type="button" data-action="quit">Quit Machina</button>
+        </div>
+        <p class="foot" id="foot"></p>
+      </section>
+    </main>
+  </div>
+
+  <script src="settings.js"></script>
+</body>
+</html>
