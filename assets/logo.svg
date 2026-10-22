@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="74 0 662 836">
-<g fill="none" stroke="#fff" stroke-width="64" stroke-linecap="round" stroke-linejoin="round">
-<path d="M110,800L110,542.4A30,30 0 0 1 161.2,521.2L298.8,658.8A30,30 0 0 0 341.2,658.8L478.8,521.2A30,30 0 0 1 530,542.4L530,740A60,60 0 0 0 590,800L615,800A85,85 0 0 0 700,715L700,292A96,96 0 0 0 604,196L330,196"/>
-<circle cx="330" cy="196" r="118"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-163.7 -467 774 668">
+<g fill="none" stroke="#fff" stroke-width="40" stroke-linecap="round" stroke-linejoin="round">
+<path d="M-141.7,150L-58.9,-27.5A65,65 0 0 1 65,0L65,135A44,44 0 1 1 -10.1,103.9L139.7,-46A65,65 0 0 1 250.7,0L250.7,135A44,44 0 1 1 175.6,103.9L325.4,-46A65,65 0 0 1 436.4,0L436.4,135A44,44 0 1 1 392.4,91L526.4,91A60,60 0 0 0 586.4,31L586.4,-250.1A112,112 0 0 0 395.2,-329.3L379.8,-313.9A92,92 0 0 1 287.8,-291"/>
+<circle cx="287.8" cy="-291" r="120"/>
 </g>
-<g fill="#fff"><rect x="448" y="165" width="74" height="62" rx="8" transform="rotate(45 330 196)"/><rect x="448" y="165" width="74" height="62" rx="8" transform="rotate(90 330 196)"/><rect x="448" y="165" width="74" height="62" rx="8" transform="rotate(135 330 196)"/><rect x="448" y="165" width="74" height="62" rx="8" transform="rotate(180 330 196)"/><rect x="448" y="165" width="74" height="62" rx="8" transform="rotate(225 330 196)"/><rect x="448" y="165" width="74" height="62" rx="8" transform="rotate(270 330 196)"/><rect x="448" y="165" width="74" height="62" rx="8" transform="rotate(315 330 196)"/><circle cx="330" cy="196" r="38"/></g>
+<g fill="#fff"><rect x="407.8" y="-320" width="56" height="58" rx="7" transform="rotate(24.2 287.8 -291)"/><rect x="407.8" y="-320" width="56" height="58" rx="7" transform="rotate(69.2 287.8 -291)"/><rect x="407.8" y="-320" width="56" height="58" rx="7" transform="rotate(114.2 287.8 -291)"/><rect x="407.8" y="-320" width="56" height="58" rx="7" transform="rotate(159.2 287.8 -291)"/><rect x="407.8" y="-320" width="56" height="58" rx="7" transform="rotate(204.2 287.8 -291)"/><rect x="407.8" y="-320" width="56" height="58" rx="7" transform="rotate(249.2 287.8 -291)"/><rect x="407.8" y="-320" width="56" height="58" rx="7" transform="rotate(294.2 287.8 -291)"/><circle cx="287.8" cy="-291" r="44"/></g>
 </svg>

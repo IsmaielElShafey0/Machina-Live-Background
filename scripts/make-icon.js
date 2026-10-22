@@ -1,8 +1,9 @@
-// Renders the Machina logo: one white line on black that draws an "M", runs along the baseline, up the
-// right side and into the hub of a gear that sits on top. Straight strokes and circular arcs only, in
-// one line weight. Writes
+// Renders the Machina logo: one white line on black that writes a looped "M", runs up the right side,
+// circles the shoulder of a gear on top and ends in its hub. The line is drawn the way a pen plotter
+// would: straight runs and circular arcs, each joining the next tangentially, in one even width.
+// Writes
 //   assets/icon.png  256 px, window icon
-//   assets/icon.ico  16–256 px; 24 px and below show the gear alone, the M can't be read that small
+//   assets/icon.ico  16–256 px; 24 px and below show the gear alone, the loops can't be read that small
 //   assets/logo.svg  the white mark alone (settings window header, store pages)
 'use strict';
 const fs = require('fs');
@@ -13,70 +14,101 @@ const ASSETS = path.join(__dirname, '..', 'assets');
 
 // ---------------------------------------------------------------- geometry (drawing units, y down)
 
-// `line` lists the vertices of the one continuous stroke as [x, y, corner radius]; it ends in the hub
-// of `gear`, entering through the slot of a tooth that is left out.
 const LOGO = {
-  width: 64,
-  line: [[110, 800], [110, 470, 30], [320, 680, 30], [530, 470, 30], [530, 800, 60], [700, 800, 96], [700, 196, 96], [330, 196]],
-  gear: { x: 330, y: 196, r: 118, teeth: 8, toothWidth: 62, depth: 42, hub: 38 },
+  width: 40, // line width
+  hump: 65, // radius of each hump of the M
+  loop: 44, // radius of the loop under each hump
+  leg: 135, // straight drop from a hump into its loop
+  slope: 45, // angle (°) of the strokes rising from one loop into the next hump
+  lead: { slope: 65, drop: 150 }, // the first stroke, rising into the first hump from this far below
+  // Out of the last loop: corner radius, distance of the right side from the last leg, radius of the
+  // arc over the gear.
+  exit: { corner: 60, gap: 150, sweep: 112 },
+  // `shift` places the gear between the second and third humps; `curl` is the last bend into the hub.
+  gear: { r: 120, depth: 36, tooth: 58, hub: 44, teeth: 8, clearance: 30, shift: 0.55, curl: { r: 92, angle: 62 } },
 };
 
 const deg = (a) => (a * Math.PI) / 180;
+const dir = (a) => [Math.cos(deg(a)), Math.sin(deg(a))]; // heading in degrees: 0 east, 90 down
 
-// Straight runs between the vertices, each corner rounded into a circular arc of its radius.
-function filletSegments(vertices) {
+// A pen that moves straight on or turns along circular arcs (positive angles turn clockwise on screen).
+function pen(x, y, heading) {
   const segs = [];
-  let cur = vertices[0].slice(0, 2);
-  for (let i = 1; i < vertices.length - 1; i++) {
-    const [ax, ay] = vertices[i - 1], [bx, by, radius = 0] = vertices[i], [cx, cy] = vertices[i + 1];
-    const l1 = Math.hypot(bx - ax, by - ay), l2 = Math.hypot(cx - bx, cy - by);
-    const u1 = [(bx - ax) / l1, (by - ay) / l1], u2 = [(cx - bx) / l2, (cy - by) / l2];
-    const turn = Math.acos(Math.max(-1, Math.min(1, u1[0] * u2[0] + u1[1] * u2[1]))); // 0 = straight on
-    if (!radius || turn < 1e-6) {
-      segs.push({ line: [cur, [bx, by]] });
-      cur = [bx, by];
-      continue;
-    }
-    const t = Math.min(radius * Math.tan(turn / 2), l1 / 2, l2 / 2);
-    const r = t / Math.tan(turn / 2);
-    const p1 = [bx - u1[0] * t, by - u1[1] * t], p2 = [bx + u2[0] * t, by + u2[1] * t];
-    const cw = u1[0] * u2[1] - u1[1] * u2[0] > 0; // clockwise on screen
-    const n = cw ? [-u1[1], u1[0]] : [u1[1], -u1[0]]; // toward the arc's center
-    const c = [p1[0] + n[0] * r, p1[1] + n[1] * r];
-    segs.push({ line: [cur, p1] }, { arc: { c, r, from: p1, to: p2, cw } });
-    cur = p2;
+  let p = [x, y], h = heading;
+  return {
+    segs,
+    get at() { return p; },
+    line(len) {
+      const [dx, dy] = dir(h), q = [p[0] + dx * len, p[1] + dy * len];
+      segs.push({ line: [p, q] });
+      p = q;
+      return this;
+    },
+    turn(r, angle) {
+      const side = angle > 0 ? 90 : -90, [cx, cy] = dir(h + side);
+      const c = [p[0] + cx * r, p[1] + cy * r];
+      h += angle;
+      const [ex, ey] = dir(h - side), q = [c[0] + ex * r, c[1] + ey * r];
+      segs.push({ arc: { c, r, from: p, to: q, sweep: angle } });
+      p = q;
+      return this;
+    },
+  };
+}
+
+// The stroke and the gear it ends in. The first hump's centre is the origin.
+function buildMark(spec) {
+  const { width, hump, loop, leg, slope, lead, exit, gear } = spec;
+  const s = deg(slope);
+  // From a loop to the next hump the rising stroke is this long (it meets both circles tangentially).
+  const rise = (leg + (hump - loop) * Math.cos(s)) / Math.sin(s);
+  // The first stroke starts lead.drop below the first hump's centre and meets it tangentially.
+  const [tx, ty] = dir(90 - lead.slope).map((v) => -v * hump); // tangent point on the first hump
+  const leadLen = (lead.drop - ty) / Math.sin(deg(lead.slope));
+  const p = pen(tx - Math.cos(deg(lead.slope)) * leadLen, lead.drop, -lead.slope).line(leadLen).turn(hump, 90 + lead.slope);
+  for (let k = 0; k < 3; k++) {
+    p.line(leg);
+    if (k < 2) p.turn(loop, 270 - slope).line(rise).turn(hump, 90 + slope);
   }
-  segs.push({ line: [cur, vertices[vertices.length - 1].slice(0, 2)] });
-  return segs;
+  // The last loop comes round to head right, crosses its leg and runs along to the right side.
+  p.turn(loop, 270);
+  const right = p.at[0] + loop + exit.gap;
+  p.line(right - exit.corner - p.at[0]).turn(exit.corner, -90);
+  // The gear sits above the humps, between the second and the third. The line climbs the right side,
+  // sweeps over the gear's shoulder in one arc that turns it back down-left, dives in at the upper
+  // right and curls into the hub, where it ends.
+  const humps = p.segs.filter((sg) => sg.arc && sg.arc.r === hump).map((sg) => sg.arc.c[0]);
+  const tip = gear.r + width / 2 + gear.depth;
+  const centre = [humps[1] + (humps[2] - humps[1]) * gear.shift, -hump - width / 2 - gear.clearance - tip];
+  const chord = pen(0, 0, 135).turn(gear.curl.r, gear.curl.angle).at;
+  const start = [centre[0] - chord[0], centre[1] - chord[1]]; // where the curl begins
+  // The sweep ends heading 135° (down-left), on the line through `start` (along it x + y is constant).
+  const top = start[0] + start[1] + Math.SQRT2 * exit.sweep - (right - exit.sweep);
+  p.line(p.at[1] - top).turn(exit.sweep, -135);
+  const dive = ((start[0] - p.at[0]) * -1 + (start[1] - p.at[1])) / Math.SQRT2;
+  if (dive < 0) throw new Error('logo: the sweep overshoots the gear; lower exit.sweep or raise exit.gap');
+  p.line(dive).turn(gear.curl.r, gear.curl.angle);
+  // Teeth all round, except where the line crosses the rim.
+  const pts = samplePoints(p.segs);
+  const cross = pts.find(([x, y], i) => i > pts.length / 2 && Math.hypot(x - centre[0], y - centre[1]) <= gear.r);
+  const entry = (Math.atan2(cross[1] - centre[1], cross[0] - centre[0]) * 180) / Math.PI;
+  const teeth = Array.from({ length: gear.teeth }, (_, k) => entry + (360 / gear.teeth) * k);
+  return { spec, segs: p.segs, pts, gear: { ...gear, x: centre[0], y: centre[1] }, teeth };
 }
 
 function samplePoints(segs) {
-  const pts = [segs[0].line ? segs[0].line[0] : segs[0].arc.from];
+  const pts = [segs[0].line[0]];
   for (const s of segs) {
     if (s.line) { pts.push(s.line[1]); continue; }
-    const { c, r, from, to, cw } = s.arc;
-    let a0 = Math.atan2(from[1] - c[1], from[0] - c[0]), a1 = Math.atan2(to[1] - c[1], to[0] - c[0]);
-    if (cw && a1 < a0) a1 += 2 * Math.PI;
-    if (!cw && a1 > a0) a1 -= 2 * Math.PI;
-    const steps = Math.max(4, Math.ceil(Math.abs(a1 - a0) / deg(3)));
+    const { c, r, from, sweep } = s.arc;
+    const a0 = Math.atan2(from[1] - c[1], from[0] - c[0]);
+    const steps = Math.max(4, Math.ceil(Math.abs(sweep) / 3));
     for (let k = 1; k <= steps; k++) {
-      const a = a0 + ((a1 - a0) * k) / steps;
+      const a = a0 + (deg(sweep) * k) / steps;
       pts.push([c[0] + r * Math.cos(a), c[1] + r * Math.sin(a)]);
     }
   }
   return pts;
-}
-
-// The logo's shapes: the stroke as a polyline, the gear's rim, teeth and hub.
-function buildMark(spec) {
-  const { gear } = spec;
-  const segs = filletSegments(spec.line);
-  const pts = samplePoints(segs);
-  const [px, py] = spec.line[spec.line.length - 2];
-  const entry = Math.atan2(py - gear.y, px - gear.x) * (180 / Math.PI); // where the line comes in
-  const step = 360 / gear.teeth;
-  const teeth = Array.from({ length: gear.teeth }, (_, k) => entry + step * k);
-  return { spec, segs, pts, teeth, entry };
 }
 
 function roundedBox(x, y, hx, hy, r) {
@@ -98,26 +130,30 @@ function polylineDistance(pts, x, y) {
 
 // Signed distance (drawing units) from a point to the mark, or to the gear alone; negative inside.
 function markDistance(mark, x, y, gearOnly = false) {
-  const { spec: { width, gear }, pts, teeth } = mark;
+  const { spec: { width }, gear, pts, teeth } = mark;
   const gx = x - gear.x, gy = y - gear.y, gr = Math.hypot(gx, gy);
   // The gear alone keeps only the part of the line inside its rim: the spoke into the hub.
   let d = gearOnly && gr > gear.r ? Infinity : polylineDistance(pts, x, y) - width / 2;
   d = Math.min(d, Math.abs(gr - gear.r) - width / 2, gr - gear.hub);
   const tip = gear.r + width / 2 + gear.depth;
   for (let k = 0; k < teeth.length; k++) {
-    if (k === 0 && !gearOnly) continue; // the line takes this tooth's place
+    if (k === 0 && !gearOnly) continue; // the line comes in where this tooth would be
     const c = Math.cos(deg(teeth[k])), s = Math.sin(deg(teeth[k]));
     const u = gx * c + gy * s - (gear.r + tip) / 2, v = -gx * s + gy * c;
-    d = Math.min(d, roundedBox(u, v, (tip - gear.r) / 2, gear.toothWidth / 2, 8));
+    d = Math.min(d, roundedBox(u, v, (tip - gear.r) / 2, gear.tooth / 2, 7));
   }
   return d;
 }
 
-// Bounds in drawing units, sampled.
+// Bounds in drawing units, sampled around the stroke and the gear.
 function bounds(mark, gearOnly) {
+  const { gear, pts, spec: { width } } = mark;
+  const tip = gear.r + width / 2 + gear.depth;
+  const xs = pts.map((p) => p[0]).concat(gear.x - tip, gear.x + tip);
+  const ys = pts.map((p) => p[1]).concat(gear.y - tip, gear.y + tip);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (let y = -100; y <= 1100; y += 2) {
-    for (let x = -100; x <= 1100; x += 2) {
+  for (let y = Math.min(...ys) - width; y <= Math.max(...ys) + width; y += 2) {
+    for (let x = Math.min(...xs) - width; x <= Math.max(...xs) + width; x += 2) {
       if (markDistance(mark, x, y, gearOnly) <= 0) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
     }
   }
@@ -215,25 +251,25 @@ function encodeIco(pngs) {
 // ---------------------------------------------------------------- vector
 
 function logoSvg(mark = MARK) {
-  const { spec: { width, gear }, segs, teeth } = mark;
+  const { spec: { width }, gear, segs, teeth } = mark;
   const b = (mark.bounds ??= bounds(mark, false));
   const f = (v) => +v.toFixed(1);
   const pad = 4;
   let d = `M${segs[0].line[0].map(f)}`;
   for (const s of segs) {
     if (s.line) d += `L${s.line[1].map(f)}`;
-    else d += `A${f(s.arc.r)},${f(s.arc.r)} 0 0 ${s.arc.cw ? 1 : 0} ${s.arc.to.map(f)}`;
+    else d += `A${f(s.arc.r)},${f(s.arc.r)} 0 ${Math.abs(s.arc.sweep) > 180 ? 1 : 0} ${s.arc.sweep > 0 ? 1 : 0} ${s.arc.to.map(f)}`;
   }
   const tip = gear.r + width / 2 + gear.depth;
   const rects = teeth.slice(1).map((a) =>
-    `<rect x="${f(gear.x + gear.r)}" y="${f(gear.y - gear.toothWidth / 2)}" width="${f(tip - gear.r)}" height="${gear.toothWidth}" rx="8" transform="rotate(${f(a)} ${gear.x} ${gear.y})"/>`).join('');
+    `<rect x="${f(gear.x + gear.r)}" y="${f(gear.y - gear.tooth / 2)}" width="${f(tip - gear.r)}" height="${gear.tooth}" rx="7" transform="rotate(${f(a)} ${f(gear.x)} ${f(gear.y)})"/>`).join('');
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${f(b.x0 - pad)} ${f(b.y0 - pad)} ${f(b.w + 2 * pad)} ${f(b.h + 2 * pad)}">`,
     `<g fill="none" stroke="#fff" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round">`,
     `<path d="${d}"/>`,
-    `<circle cx="${gear.x}" cy="${gear.y}" r="${gear.r}"/>`,
+    `<circle cx="${f(gear.x)}" cy="${f(gear.y)}" r="${gear.r}"/>`,
     `</g>`,
-    `<g fill="#fff">${rects}<circle cx="${gear.x}" cy="${gear.y}" r="${gear.hub}"/></g>`,
+    `<g fill="#fff">${rects}<circle cx="${f(gear.x)}" cy="${f(gear.y)}" r="${gear.hub}"/></g>`,
     `</svg>`,
     '',
   ].join('\n');
