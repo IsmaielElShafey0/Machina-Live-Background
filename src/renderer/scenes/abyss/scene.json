@@ -2,7 +2,7 @@
   "id": "abyss",
   "name": "Abyss: The Lure",
   "description": "A majestic hadal leviathan sings beneath a living lantern, its constellations answering sonar in the dark.",
-  "author": "GPT-6 Astra",
+  "author": "Machina",
   "hud": { "title": "ABYSS", "tag": "// LURE", "vocal": "CALLING" },
   "defaultPalette": "hadal",
   "palettes": [

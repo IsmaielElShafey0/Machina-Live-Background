@@ -2,7 +2,7 @@
   "id": "alien",
   "name": "Xeno: Deep Signal",
   "description": "VOX-9, a bioluminescent envoy singing through a living starship's deep-space resonance chamber.",
-  "author": "GPT-6 Astra",
+  "author": "Machina",
   "hud": { "title": "XENO", "tag": "// VOX-9", "vocal": "TRANSMITTING" },
   "defaultPalette": "bioluminescent",
   "palettes": [

@@ -1,0 +1,38 @@
+MACHINA - END-USER LICENSE AGREEMENT
+
+Please read this agreement before installing Machina. By installing or using Machina (the "Software") you agree to it. If you do not agree, do not install the Software.
+
+1. LICENSE
+The Software is licensed, not sold. When you buy Machina you receive a personal, non-exclusive, non-transferable license to install and use the Software on computers that you own or control, for your own use.
+
+2. WHAT YOU MAY NOT DO
+You may not sell, rent, lend, share or redistribute the Software, its installer or your license key; remove copyright or license notices; or reverse engineer the Software, except where applicable law expressly allows it.
+
+3. WALLPAPERS YOU ADD
+The Software lets you add wallpapers made by other people: videos, pictures, web wallpapers, portraits and packages. They belong to their creators and come with their creators' terms. You are responsible for having the right to use what you add. Wallpapers that contain code are run at your own risk; only add them from people you trust.
+
+4. PRIVACY
+The Software listens to your computer's sound output only to animate the wallpaper. The audio is analyzed on your computer and is never recorded, stored or sent anywhere. The Software does not collect personal data; your settings and added wallpapers stay on your computer.
+
+5. UPDATES
+Updates may be offered through your Gumroad library. This agreement applies to them unless they come with their own terms.
+
+6. NO WARRANTY
+The Software is provided "as is", without warranty of any kind, express or implied, including warranties of merchantability, fitness for a particular purpose and non-infringement. You use it at your own risk.
+
+7. LIMITATION OF LIABILITY
+To the fullest extent permitted by law, the licensor is not liable for any indirect, incidental, special or consequential damages, or for loss of data or profits, arising from the use of or inability to use the Software. The licensor's total liability is limited to the amount you paid for the Software.
+
+8. REFUNDS
+Refunds follow the policy shown on the Software's Gumroad product page.
+
+9. TERMINATION
+This license ends automatically if you break this agreement. You must then stop using and uninstall the Software.
+
+10. THIRD-PARTY COMPONENTS
+The Software includes open-source components (Electron, Chromium, three.js, Koffi) under their own licenses, listed in THIRD-PARTY-NOTICES.txt and LICENSES.chromium.html in the installation folder.
+
+11. GENERAL
+If any part of this agreement is found unenforceable, the rest remains in effect. This agreement is the entire agreement between you and the licensor about the Software.
+
+Copyright (c) 2026 Machina. All rights reserved.

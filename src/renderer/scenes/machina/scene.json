@@ -2,7 +2,7 @@
   "id": "machina",
   "name": "Machina: Cyber Mech",
   "description": "MX-07, a neon-trimmed combat mech with an LED visor face, hinged steel jaw and speaker chest.",
-  "author": "Claude",
+  "author": "Machina",
   "hud": { "title": "MACHINA", "tag": "// MX-07", "vocal": "VOCALIZING" },
   "defaultPalette": "neon",
   "palettes": [
