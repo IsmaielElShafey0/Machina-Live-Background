@@ -2,7 +2,7 @@
   "id": "oni",
   "name": "Oni: Midnight Kagura",
   "description": "A lacquered warrior spirit chants beneath a lunar spectrum, among shrine lanterns and drifting sakura.",
-  "author": "GPT-6 Astra",
+  "author": "Machina",
   "hud": { "title": "ONI", "tag": "// KAGURA", "vocal": "CHANTING" },
   "defaultPalette": "crimson",
   "palettes": [

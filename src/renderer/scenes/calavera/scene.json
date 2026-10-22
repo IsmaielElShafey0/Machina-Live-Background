@@ -2,7 +2,7 @@
   "id": "calavera",
   "name": "Calavera: La Voz",
   "description": "A porcelain sugar-skull serenade, crowned in cempasúchil beneath papel picado and a radiant musical retablo.",
-  "author": "GPT-6 Astra",
+  "author": "Machina",
   "hud": { "title": "CALAVERA", "tag": "// LA VOZ", "vocal": "CANTANDO" },
   "defaultPalette": "marigold",
   "palettes": [

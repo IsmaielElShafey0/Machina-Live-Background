@@ -2,7 +2,7 @@
   "id": "dragon",
   "name": "Draco: Ember Wyrm",
   "description": "An ancient obsidian dragon sings through a molten throat, crowned by horns and a living runic spectrum above a volcanic night.",
-  "author": "GPT-6 Astra",
+  "author": "Machina",
   "hud": { "title": "DRACO", "tag": "// EMBER-01", "vocal": "ROARING" },
   "defaultPalette": "inferno",
   "palettes": [

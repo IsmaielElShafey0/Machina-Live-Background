@@ -1,7 +1,7 @@
 {
   "name": "machina",
   "productName": "Machina",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Audio-reactive live wallpaper for Windows: singing characters in animated worlds",
   "main": "src/main/main.js",
   "private": true,
@@ -33,7 +33,7 @@
   "build": {
     "appId": "com.machina.wallpaper",
     "productName": "Machina",
-    "copyright": "Machina",
+    "copyright": "Copyright (c) 2026 Machina",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -74,8 +74,12 @@
         "to": "docs/WALLPAPERS.md"
       },
       {
-        "from": "docs/SCENES.md",
-        "to": "docs/SCENES.md"
+        "from": "docs/SCENE-API.md",
+        "to": "docs/SCENE-API.md"
+      },
+      {
+        "from": "docs/example-scene",
+        "to": "docs/example-scene"
       }
     ],
     "win": {
@@ -104,7 +108,8 @@
       "uninstallDisplayName": "Machina live wallpaper",
       "deleteAppDataOnUninstall": false,
       "include": "build/installer.nsh",
-      "artifactName": "Machina-Setup-${version}.exe"
+      "artifactName": "Machina-Setup-${version}.exe",
+      "license": "build/license.txt"
     },
     "electronLanguages": [
       "en-US"
@@ -116,6 +121,12 @@
         "description": "Machina wallpaper package",
         "icon": "machina",
         "role": "Viewer"
+      }
+    ],
+    "extraFiles": [
+      {
+        "from": "build/THIRD-PARTY-NOTICES.txt",
+        "to": "THIRD-PARTY-NOTICES.txt"
       }
     ]
   }

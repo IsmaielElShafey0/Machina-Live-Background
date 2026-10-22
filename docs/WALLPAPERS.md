@@ -127,7 +127,7 @@ Property types: `color` (`"r g b"` with 0–1 values, or `"#rrggbb"`), `slider` 
 
 ### 3D scene: `"type": "scene"`
 
-A scene written in code, exactly like Machina's built-in ones: `index.js` exports `createScene(ctx)` and draws with three.js, Machina's shared stage (lights, spectrum halo, particles), its performer (lip-sync, blinking, mouse gaze, nods) and its post-processing. [SCENES.md](SCENES.md) is the full contract and checklist. Your folder is served as `scenes/<id>/`, so the shared modules import the same way as in the app's source:
+A scene written in code, exactly like Machina's built-in ones: `index.js` exports `createScene(ctx)` and draws with three.js, Machina's shared stage (lights, spectrum halo, particles), its performer (lip-sync, blinking, mouse gaze, nods) and its post-processing. [SCENE-API.md](SCENE-API.md) is the full contract and checklist, and `example-scene` next to this guide is a complete scene to start from. Your folder is served as `scenes/<id>/`, so the shared modules import the same way as in the app's source:
 
 ```js
 import * as THREE from 'three';
@@ -144,18 +144,6 @@ export async function createScene(ctx) {
 
 **General → For creators → Work on a wallpaper** links your folder live: it appears in the gallery with a *Live* tag, and the wallpaper reloads every time you save a file. Linked folders stay where they are; *Unlink* in the card's menu removes the link only.
 
-From the app's source you can also render a frame of any wallpaper in your library without touching the live desktop:
-
-```
-node scripts/snapshot.js --scene=<id> [--effects=off|subtle|full] [--fit=cover|contain] [--size=3840x1080] --out=shots/<id>.png
-```
-
-Set `MACHINA_LIBRARY` to render from another library folder.
-
 ### Packing it to share or sell
 
-```
-npm run pack:wallpaper -- "C:\path\to\my-wallpaper"
-```
-
-checks the folder the way Machina will and writes `my-wallpaper.machina` next to it: a zip of the folder that anyone with Machina adds by double-clicking it. Limits: 6,000 files and 4 GB unpacked, no symbolic links. You can sell `.machina` files on your own store (Gumroad, itch.io, …); put your terms in the `description` or a `LICENSE.txt` in the folder.
+A `.machina` file is a zip of your folder. Zip it (right-click the folder → **Compress to ZIP file**, or **Send to → Compressed (zipped) folder** on Windows 10) and rename the `.zip` to `.machina`: anyone with Machina adds it by double-clicking the file. **Add wallpaper** takes the `.zip` as it is, too. If Machina shows your folder under **Work on a wallpaper**, the package works. Limits: 6,000 files and 4 GB unpacked, no symbolic links. You can sell `.machina` files on your own store (Gumroad, itch.io, …); put your terms in the `description` or a `LICENSE.txt` in the folder.

@@ -1,0 +1,12 @@
+{
+  "name": "Example: Singing Orb",
+  "description": "A minimal Machina scene to copy and build on.",
+  "author": "Machina",
+  "type": "scene",
+  "hud": { "title": "ORB", "tag": "// EXAMPLE", "vocal": "SINGING" },
+  "defaultPalette": "cyan",
+  "palettes": [
+    { "id": "cyan", "name": "Cyan", "primary": "#00eaff", "secondary": "#ff1f6d", "accent": "#ffd23f" },
+    { "id": "ember", "name": "Ember", "primary": "#ff7a1a", "secondary": "#ff2d55", "accent": "#ffe08a" }
+  ]
+}

@@ -1,5 +1,7 @@
 # Machina scene authoring guide
 
+Internal guide for building the built-in scenes in this repository. The public version for people making scene packages, which ships with the app, is [SCENE-API.md](SCENE-API.md).
+
 Machina is a Windows live wallpaper (Electron + three.js r186, WebGL2). A **scene** is one complete "world": a singing character framed from the chest up, its venue, and its effects. The wallpaper listens to system audio, and the character sings along: its mouth moves with the voice and everything else reacts to the music.
 
 The reference scene is **`src/renderer/scenes/machina/`** (a cyber mech). Read `index.js` and `robot.js` before you start. Your scene must match it feature for feature, and in polish.

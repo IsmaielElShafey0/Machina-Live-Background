@@ -6,7 +6,7 @@ Each character lives in its own **scene**, a complete world you can switch betwe
 
 ## Install it
 
-Run `Machina-Setup-1.1.0.exe` (build it with `npm run dist`, see below). It installs for the current user (no admin needed, folder of your choice) and adds **Machina** and **Machina Settings** to the Start Menu plus a desktop shortcut. Uninstall it from Windows Settings → Apps; that also removes it from startup. The setup is not code-signed, so Windows SmartScreen may ask you to confirm ("More info" → "Run anyway").
+Run `Machina-Setup-1.2.0.exe` (build it with `npm run dist`, see below). It installs for the current user (no admin needed, folder of your choice) and adds **Machina** and **Machina Settings** to the Start Menu plus a desktop shortcut. Uninstall it from Windows Settings → Apps; that also removes it from startup. The setup is not code-signed, so Windows SmartScreen may ask you to confirm ("More info" → "Run anyway").
 
 ## Run it from source
 
@@ -22,7 +22,7 @@ Other modes:
 
 - `npm run preview` runs it in a normal window instead of on the desktop.
 - `npm run demo` does the same with a built-in test signal, so no audio has to be playing.
-- `node scripts/snapshot.js --scene=<id> [--palette=<id>] [--view=close,open] [--size=2560x1080] [--crop=x,y,w,h]` renders a PNG of a scene off-screen; `--settings` captures the settings window instead.
+- `node scripts/snapshot.js --scene=<id> [--palette=<id>] [--view=close,open] [--size=2560x1080] [--crop=x,y,w,h]` renders a PNG of a scene off-screen; `--settings` captures the settings window instead. It renders added wallpapers too (`--effects=off|subtle|full`, `--fit=cover|contain`), and `MACHINA_LIBRARY` points it at another library folder.
 - `npm run build:thumbs` re-renders the scene previews shown in the settings window (`thumb.jpg` in each scene folder).
 - `npm run build:icon` redraws the logo from `scripts/make-icon.js`: `assets/icon.png`, `assets/icon.ico` (16–256 px; tray sizes show the gear alone) and `assets/logo.svg`.
 
