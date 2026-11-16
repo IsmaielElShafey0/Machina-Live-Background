@@ -2,15 +2,56 @@
 
 A live desktop wallpaper for Windows. A singing character sits behind your desktop icons and sings along with whatever your PC is playing (music, videos, voice calls, text-to-speech). Its mouth moves with the voice, its eyes follow your mouse, and the lights, spectrum bars and shockwaves react to the music.
 
-![Machina, live wallpapers that sing along with your music](marketing/gumroad/cover-1-hero.png)
+![Machina 1.3.0. MX-07 sings in its docking bay](docs/readme/machina.jpg)
 
 Each character lives in its own **scene**, a complete world you can switch between from the tray. The original is **Machina**, MX-07, a 3D cyberpunk mech.
 
+This page describes version 1.3.0. Every picture on it is a frame of that version, rendered with `scripts/snapshot.js`.
+
+## The seven worlds
+
 | | | |
 | --- | --- | --- |
-| ![Machina](marketing/gumroad/gallery-1-machina.jpg) | ![Anime](marketing/gumroad/gallery-2-anime.jpg) | ![Oni](marketing/gumroad/gallery-3-oni.jpg) |
-| ![Dragon](marketing/gumroad/gallery-4-dragon.jpg) | ![Calavera](marketing/gumroad/gallery-5-calavera.jpg) | ![Abyss](marketing/gumroad/gallery-6-abyss.jpg) |
-| ![Alien](marketing/gumroad/gallery-7-alien.jpg) | ![The settings window](marketing/gumroad/gallery-8-settings.jpg) | |
+| ![Aiko](docs/readme/anime.jpg) **Aiko: Neon Idol** | ![Oni](docs/readme/oni.jpg) **Oni: Midnight Kagura** | ![Draco](docs/readme/dragon.jpg) **Draco: Ember Wyrm** |
+| ![Calavera](docs/readme/calavera.jpg) **Calavera: La Voz** | ![Abyss](docs/readme/abyss.jpg) **Abyss: The Lure** | ![Xeno](docs/readme/alien.jpg) **Xeno: Deep Signal** |
+
+| World | Who sings, and where | Color sets |
+| --- | --- | --- |
+| Machina: Cyber Mech | MX-07, a combat mech with an LED visor face, hinged steel jaw and speaker chest, in its docking bay | Neon Noir, Toxic, Inferno, Glacier, Synthwave |
+| Aiko: Neon Idol | A virtual idol in a denim jacket and headphones, on a rooftop above a moonlit neon city | Sakura Neon, Midnight Aqua, Citrus Pop |
+| Oni: Midnight Kagura | A lacquered samurai-oni spirit before a giant moon, among shrine lanterns and falling maple leaves | Crimson Shrine, Ghost Blue, Gold Lacquer, Blood Moon |
+| Draco: Ember Wyrm | An obsidian dragon with a furnace throat, wings spread above a valley of lava | Inferno, Frost Wyrm, Void Drake |
+| Calavera: La Voz | A sugar-skull singer in a velvet charro jacket, in a candle-lit courtyard | Marigold, Neon Muerto, Noche Violeta |
+| Abyss: The Lure | A hadal anglerfish under its living lantern, in a trench of cold bioluminescence | Hadal Teal, Violet Trench, Toxic Bloom |
+| Xeno: Deep Signal | A bioluminescent envoy in a deep-space resonance chamber | Bioluminescent, Ultraviolet, Acid Bloom, Auric Indigo |
+
+You can also make up to 12 color sets of your own for each world.
+
+## What's new in 1.3.0
+
+- All seven worlds are rebuilt: new character models and materials, new lighting, deeper scenery, and each world has its own color grade.
+- A new picture pipeline: glow that keeps its color, depth of field behind the singer, light rays, and a camera that drifts and leans with your mouse.
+- The singers act more. Eyes dart and blink, they breathe between phrases, and the lights answer snares, hats, builds and drops as well as kicks.
+- The settings window is rebuilt. The Library has search, filters and favorites, and the wallpaper on your desktop stays in view with its colors and options.
+- Custom colors, which you watch on the desktop while you pick.
+- Look controls that apply as you drag: beat flash strength, brightness, glow, film grain, scanlines, color fringing, vignette and camera motion.
+- Four styles for the readout on the wallpaper: Full, Minimal, Clock or Off. It can name the song that is playing.
+- A live meter in Sound shows what Machina hears, and Performance shows the frame rate as it runs.
+- A playlist. Change wallpaper on a timer or each time Machina starts, shuffled or in order, from every wallpaper or only your favorites.
+- Next, Previous and Random in the tray menu, and shortcuts you choose that work anywhere in Windows.
+- New rules for when a fullscreen app covers the desktop (pause, slow to 10 fps, keep running) and for running on battery.
+- Clicks on the desktop send ripples through the wallpaper. You can switch that off in Look.
+- Save a picture of the wallpaper to `Pictures\Machina`.
+- Export, import and reset your settings.
+- A wallpaper that keeps crashing is set aside for the session, and the audio helper restarts if it stops.
+- Copy diagnostics makes a report for support, with your account name taken out.
+- The creator guide opens in your web browser.
+
+Version 1.2.0 added your own wallpapers: videos, pictures, web wallpapers, singing portraits and Machina packages. The full history is in `src/settings/changelog.json`, which the About page shows.
+
+## The settings window
+
+![The settings window on the Library page, with all seven worlds and the color sets of the one that is playing](docs/readme/settings.png)
 
 ## Install it
 
