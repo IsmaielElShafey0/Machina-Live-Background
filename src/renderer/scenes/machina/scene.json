@@ -1,15 +1,15 @@
 {
   "id": "machina",
   "name": "Machina: Cyber Mech",
-  "description": "MX-07, a neon-trimmed combat mech with an LED visor face, hinged steel jaw and speaker chest.",
+  "description": "MX-07, a combat mech with an LED visor face, hinged steel jaw and speaker chest, singing in its docking bay.",
   "author": "Machina",
-  "hud": { "title": "MACHINA", "tag": "// MX-07", "vocal": "VOCALIZING" },
+  "hud": { "title": "MACHINA", "tag": "// MX-07", "vocal": "VOCALIZING", "font": "mono" },
   "defaultPalette": "neon",
   "palettes": [
-    { "id": "neon", "name": "Neon Noir", "primary": "#00eaff", "secondary": "#ff1f6d", "accent": "#ffe600", "paint": "#33060f" },
-    { "id": "toxic", "name": "Toxic", "primary": "#3dff3a", "secondary": "#f2ff00", "accent": "#00ffb0", "paint": "#18300f" },
-    { "id": "inferno", "name": "Inferno", "primary": "#ff7a00", "secondary": "#ff1530", "accent": "#ffd23a", "paint": "#3a0d05" },
-    { "id": "ice", "name": "Glacier", "primary": "#8af6ff", "secondary": "#3c7dff", "accent": "#ffffff", "paint": "#14243d" },
-    { "id": "synth", "name": "Synthwave", "primary": "#c13bff", "secondary": "#ff2fd0", "accent": "#2ee6ff", "paint": "#26093f" }
+    { "id": "neon", "name": "Neon Noir", "primary": "#00eaff", "secondary": "#ff1f6d", "accent": "#ffe600", "paint": "#5e0c22", "metal": "#434a55", "ceramic": "#8f96a3" },
+    { "id": "toxic", "name": "Toxic", "primary": "#4dff3a", "secondary": "#b026ff", "accent": "#f2ff00", "paint": "#2f5c14", "metal": "#414a45", "ceramic": "#909a8e" },
+    { "id": "inferno", "name": "Inferno", "primary": "#ff7a00", "secondary": "#ff1530", "accent": "#19ffd0", "paint": "#5c1606", "metal": "#4c4644", "ceramic": "#9c9186" },
+    { "id": "ice", "name": "Glacier", "primary": "#8af6ff", "secondary": "#4a4dff", "accent": "#ffb347", "paint": "#1c3a72", "metal": "#435062", "ceramic": "#97a2b4" },
+    { "id": "synth", "name": "Synthwave", "primary": "#ff2fd0", "secondary": "#2ee6ff", "accent": "#ffa21f", "paint": "#4a1a8a", "metal": "#47435c", "ceramic": "#9791a8" }
   ]
 }

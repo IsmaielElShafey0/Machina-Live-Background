@@ -1,11 +1,11 @@
-# Finishing review
+# Notes
 
-- Pale shoulder panel: replaced by matched dark shoulder yokes with palette-colored trim and segmented details. The bright patch is absent from `work/finish-jacket.jpg`'s brightness map.
-- Flat jacket body: added shaded front panels, folds, stitch lines, and pocket hardware in the existing canvas texture. Working shot retains 69 draw calls / 21,634 triangles and 0.0% clipping.
-- Missing handoff: README and final snapshot batch added. Detailed final measurements and required-feature evidence are in README.
-- The shared `beatHit` fix does not double-trigger this scene: local beat-count fallbacks are joined with `perf.beatHit` in a single condition, with 0.25/0.28-second cooldowns for waves/bursts. Hair uses one beat-count transition. The shared delta clamp needs no additional local workaround.
-- All render review in this pass is text-only. Fine visual approval and live interaction checks remain with the manager; no known rendering defect is intentionally left open.
+Open ideas, none of them blocking:
+
+- The headphone cups are painted with the other accessories, so they slide with the head but do not orbit it on a turn. Toon-shaded 3D cups would.
+- Standby dims the city; it could also switch to a sparser window pattern.
+- A phrase event in the sky (fireworks) and string lights over the terrace were left out to keep the frame calm around her face.
 
 ## Requests to manager
 
-None. No shared code change is required.
+None. The scene uses the shared core as it is.

@@ -211,3 +211,156 @@ export function spriteTexture() {
   g.fillRect(0, 0, 64, 64);
   return finish(c);
 }
+
+// ------------------------------------------------------------------ maps derived from height
+
+// Tangent-space normal map from a height map (a canvas or image, or a texture made from one, such as
+// panelMaps().bump), so a material can use normalMap in place of bumpMap: bump mapping takes
+// screen-space derivatives, which break up into blocks on fine detail. The result tiles and
+// repeats like its source. strength scales the slopes (1 suits panel seams and rivets).
+export function heightToNormal(source, { strength = 1 } = {}) {
+  const src = source.isTexture ? source.image : source;
+  const w = src.width, h = src.height;
+  // Read through a canvas of its own, made for reading back.
+  const copy = document.createElement('canvas');
+  copy.width = w; copy.height = h;
+  const read = copy.getContext('2d', { willReadFrequently: true });
+  read.drawImage(src, 0, 0);
+  const height = read.getImageData(0, 0, w, h).data;
+  const [c, g] = canvas(w, h);
+  const img = g.createImageData(w, h), out = img.data;
+  const at = (x, y) => height[(((y + h) % h) * w + ((x + w) % w)) * 4] / 255;
+  const k = strength * 4;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      // Sobel slopes; the canvas runs downwards while v runs upwards.
+      const dx = (at(x + 1, y - 1) + 2 * at(x + 1, y) + at(x + 1, y + 1) - at(x - 1, y - 1) - 2 * at(x - 1, y) - at(x - 1, y + 1)) / 8;
+      const dy = (at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1) - at(x - 1, y - 1) - 2 * at(x, y - 1) - at(x + 1, y - 1)) / 8;
+      const nx = -dx * k, ny = dy * k, l = Math.hypot(nx, ny, 1), i = (y * w + x) * 4;
+      out[i] = (nx / l * 0.5 + 0.5) * 255; out[i + 1] = (ny / l * 0.5 + 0.5) * 255; out[i + 2] = (1 / l * 0.5 + 0.5) * 255; out[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const t = finish(c);
+  if (source.isTexture) {
+    t.wrapS = source.wrapS; t.wrapT = source.wrapT; t.repeat.copy(source.repeat); t.anisotropy = source.anisotropy;
+  }
+  return t;
+}
+
+// Honeycomb grille: hexagonal holes (black) in a white sheet, for alpha masks, bump and emissive
+// lattices. cells = holes across one tile; wall = share of each cell that is solid (0..1); the tile
+// repeats seamlessly and is a little taller than wide (texture.userData.aspect = width / height):
+// set repeat.y = repeat.x × aspect × (surface height / surface width) for regular hexagons.
+export function hexGrilleTexture({ size = 256, cells = 8, wall = 0.18, soft = 1.2 } = {}) {
+  const pitch = size / cells, rowH = pitch * Math.sqrt(3) / 2;
+  const rows = Math.max(2, Math.round(size / rowH / 2) * 2), hgt = Math.round(rows * rowH);
+  const [c, g] = canvas(size, hgt);
+  const img = g.createImageData(size, hgt), out = img.data;
+  const r = pitch / 2, hole = r * (1 - wall);
+  for (let y = 0; y < hgt; y++) {
+    const fy = ((y + 0.5) / hgt) * rows;           // in rows, so the tile closes exactly
+    for (let x = 0; x < size; x++) {
+      let best = 1e9;
+      // Nearest centre: the row below or above (odd rows sit half a pitch across).
+      for (let k = 0; k < 2; k++) {
+        const row = Math.floor(fy) + k, off = row & 1 ? 0.5 : 0;
+        const cx = (Math.round((x + 0.5) / pitch - off) + off) * pitch;
+        const dx = Math.abs(x + 0.5 - cx), dy = Math.abs(fy - row) * rowH;
+        best = Math.min(best, Math.max(dx, dx * 0.5 + dy * 0.8660254));
+      }
+      const v = Math.min(1, Math.max(0, (best - hole) / soft + 0.5)) * 255, i = (y * size + x) * 4;
+      out[i] = out[i + 1] = out[i + 2] = v; out[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const t = finish(c);
+  t.userData.aspect = size / hgt;
+  return t;
+}
+
+// Soft ring for shockwaves, halos and lens rings on an additive quad: a crisp bright leading edge
+// at `radius` (share of the half-size) with light trailing off inside it over `tail`.
+export function ringTexture({ size = 256, radius = 0.86, width = 0.035, tail = 0.3 } = {}) {
+  const [c, g] = canvas(size);
+  const img = g.createImageData(size, size), out = img.data, half = size / 2;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const r = Math.hypot(x + 0.5 - half, y + 0.5 - half) / half, d = r - radius;
+      const edge = Math.exp(-(d * d) / (width * width));
+      const trail = d < 0 ? Math.exp(d / tail) * 0.35 : 0;
+      // Nothing may reach the border of the quad, or the ring shows its square.
+      const v = Math.min(1, edge + trail) * Math.min(1, Math.max(0, (1 - r) / 0.06)) * 255, i = (y * size + x) * 4;
+      out[i] = out[i + 1] = out[i + 2] = v; out[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const t = finish(c);
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  return t;
+}
+
+// Seamless noise tile for shader lookups (one texture fetch in place of a procedural fbm): four
+// independent fractal value-noise fields in R, G, B and A. cells = lattice cells across the tile at
+// the coarsest octave. Sample it with any integer repeat; it wraps without a seam.
+export function noiseTexture({ size = 256, cells = 4, octaves = 4, seed = 1 } = {}) {
+  const data = new Uint8Array(size * size * 4);
+  const hash = (x, y, s) => {
+    let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(s, 2147483647)) | 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+  for (let ch = 0; ch < 4; ch++) {
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        let v = 0, amp = 0.5, norm = 0;
+        for (let o = 0; o < octaves; o++) {
+          const n = cells << o, fx = (x / size) * n, fy = (y / size) * n;
+          const ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
+          const ux = tx * tx * (3 - 2 * tx), uy = ty * ty * (3 - 2 * ty), s = seed * 131 + ch * 17 + o;
+          const a = hash(ix % n, iy % n, s), b = hash((ix + 1) % n, iy % n, s), c = hash(ix % n, (iy + 1) % n, s), d = hash((ix + 1) % n, (iy + 1) % n, s);
+          v += (a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy) * amp;
+          norm += amp; amp *= 0.5;
+        }
+        data[(y * size + x) * 4 + ch] = Math.round((v / norm) * 255);
+      }
+    }
+  }
+  const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
+}
+
+// Colour ramp, one texel high, for look-ups by a 0..1 value (a deep-to-hot emission ramp, a sky
+// gradient): stops are [position 0..1, colour] pairs, colour being a CSS string or a hex number.
+export function rampTexture(stops, { size = 256 } = {}) {
+  const [c, g] = canvas(size, 1);
+  const grad = g.createLinearGradient(0, 0, size, 0);
+  for (const [at, color] of stops) grad.addColorStop(at, typeof color === 'number' ? `#${color.toString(16).padStart(6, '0')}` : color);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, size, 1);
+  const t = finish(c, { color: true, aniso: 1 });
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  return t;
+}
+
+// Brushed metal: fine streaks along u, as a height / roughness map (pair it with
+// material.anisotropy on a MeshPhysicalMaterial, or run it through heightToNormal).
+export function brushedTexture({ size = 512, seed = 3, contrast = 0.5 } = {}) {
+  const [c, g] = canvas(size);
+  const img = g.createImageData(size, size), out = img.data, rand = rng(seed);
+  for (let y = 0; y < size; y++) {
+    // Each row is one scratch line: a level of its own with a slow drift along its length.
+    const level = rand() - 0.5, phase = rand() * 6.283, freq = 1 + Math.floor(rand() * 3);
+    for (let x = 0; x < size; x++) {
+      const v = 0.5 + contrast * (level * 0.8 + Math.sin((x / size) * 6.2831853 * freq + phase) * 0.1 + (rand() - 0.5) * 0.12), i = (y * size + x) * 4;
+      out[i] = out[i + 1] = out[i + 2] = Math.min(1, Math.max(0, v)) * 255; out[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  return finish(c);
+}

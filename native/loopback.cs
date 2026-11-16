@@ -67,6 +67,7 @@ namespace Machina
 
         static readonly Stream Out = Console.OpenStandardOutput();
         static volatile bool running = true;
+        static string lastProblem; // the last capture failure that was logged, until a capture works again
 
         static void Log(string msg)
         {
@@ -89,13 +90,17 @@ namespace Machina
             {
                 try
                 {
+                    // Returns when the default output changed: capture the new one straight away.
                     Capture();
                 }
                 catch (Exception e)
                 {
-                    Log("capture stopped: " + e.Message);
+                    // No output device, or one unplugged in the middle of a read: try again at a calm
+                    // pace, and say why only once (a PC without speakers would repeat it for ever).
+                    if (e.Message != lastProblem) Log("capture stopped: " + e.Message);
+                    lastProblem = e.Message;
+                    if (running) Thread.Sleep(1500);
                 }
-                if (running) Thread.Sleep(1500);
             }
             return 0;
         }
@@ -134,6 +139,7 @@ namespace Machina
             var capture = (IAudioCaptureClient)o;
             Check(client.Start(), "Start");
             Log(string.Format("capturing {0} Hz, {1} ch, {2}-bit {3}", rate, channels, bits, isFloat ? "float" : "pcm"));
+            lastProblem = null;
 
             var mono = new float[0];
             var bytes = new byte[0];
@@ -167,7 +173,7 @@ namespace Machina
                     }
 
                     // Follow the user when they switch outputs (headset ↔ speakers).
-                    if ((DateTime.UtcNow - lastCheck).TotalSeconds > 2)
+                    if ((DateTime.UtcNow - lastCheck).TotalSeconds > 0.5)
                     {
                         lastCheck = DateTime.UtcNow;
                         IMMDevice current;

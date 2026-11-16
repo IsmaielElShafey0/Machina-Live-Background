@@ -1,25 +1,33 @@
 import * as THREE from 'three';
-import { KickEnvelope } from '../../core/glow.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { KICK_GLSL, Spring } from '../../core/glow.js';
+
+// The pectoral fins: rayed fans of translucent membrane on the fleshy lobes of the flanks. They
+// scull slowly, snap back on every kick and settle on a spring; the lantern shines through the
+// membrane, and each kick sends a band of light out along the rays.
 
 // Every vein shares the membrane's deformation, so ribs remain sewn into the skin.
 const VERTEX = /* glsl */ `
   uniform float uTime;
   uniform float uFlutter;
+  uniform vec4 uLure;
   varying vec2 vUv;
   varying vec3 vNormal;
   varying vec3 vView;
   varying vec3 vLocal;
+  varying vec3 vToLure;
   void main() {
     vec3 p = position;
-    float tip = smoothstep(0.06, 1.45, length(p.xy));
-    p.z += sin(p.x * 3.6 + p.y * 1.7 - uTime * 1.7) * tip * uFlutter;
+    float reach = length(p.xy), tip = smoothstep(0.06, 1.45, reach);
+    // the wave leaves the root and arrives at the tips late
+    p.z += sin(p.x * 3.6 + p.y * 1.7 - uTime * 1.7 - reach * 0.9) * tip * uFlutter;
     p.y += cos(p.x * 4.2 - p.y * 2.0 - uTime * 1.4) * tip * uFlutter * 0.22;
     vec4 view = modelViewMatrix * vec4(p, 1.0);
     vUv = uv;
     vLocal = position;
     vNormal = normalize(normalMatrix * normal);
     vView = -view.xyz;
+    vToLure = (viewMatrix * vec4(uLure.xyz, 1.0)).xyz - view.xyz;
     gl_Position = projectionMatrix * view;
   }
 `;
@@ -31,10 +39,12 @@ const MEMBRANE = /* glsl */ `
   uniform float uDim;
   uniform float uPulse;
   uniform float uTime;
+  uniform vec4 uLure;
   varying vec2 vUv;
   varying vec3 vNormal;
   varying vec3 vView;
   varying vec3 vLocal;
+  varying vec3 vToLure;
   void main() {
     float facing = abs(dot(normalize(vNormal), normalize(vView)));
     float fresnel = pow(1.0 - facing, 2.0);
@@ -44,10 +54,11 @@ const MEMBRANE = /* glsl */ `
     float root = 1.0 - smoothstep(0.0, 0.48, vUv.x);
     float wave = 0.5 + 0.5 * sin(vUv.x * 8.0 - uTime * 1.4);
     vec3 interference = mix(uPrimary, uSecondary, 0.2 + fresnel * 0.58 + cells * 0.1);
-    vec3 col = interference * (0.072 + fresnel * 0.16 + lamella * 0.056);
-    col += uPrimary * rim * (0.11 + wave * 0.05);
-    col += uAccent * root * 0.025;
-    col *= uDim * (0.85 + uPulse * 0.28);
+    vec3 col = interference * (0.06 + fresnel * 0.14 + lamella * 0.05);
+    col += uPrimary * rim * (0.09 + wave * 0.05);
+    col *= uDim * (0.8 + uPulse * 0.5);
+    // the lantern shines through the web, brightest where it is nearest
+    col += uAccent * uLure.w * (0.05 + 0.2 * lamella + 0.1 * cells) / (1.0 + dot(vToLure, vToLure) * 0.3);
     // A low-opacity, darkly colored sheet keeps the outline legible without filling it with neon.
     float alpha = 0.34 + root * 0.42 + fresnel * 0.12 + rim * 0.15;
     gl_FragColor = vec4(col, alpha);
@@ -57,16 +68,19 @@ const MEMBRANE = /* glsl */ `
 const RIBS = /* glsl */ `
   uniform vec3 uPrimary;
   uniform vec3 uSecondary;
+  uniform vec3 uAccent;
   uniform float uDim;
   uniform float uPulse;
+  uniform vec4 uLure;
   varying vec3 vNormal;
   varying vec3 vView;
+  varying vec3 vToLure;
   void main() {
     vec3 n = normalize(vNormal);
     float fresnel = pow(1.0 - abs(dot(n, normalize(vView))), 3.0);
-    float light = max(dot(n, normalize(vec3(-0.4, 0.75, 0.5))), 0.0);
-    vec3 col = mix(uSecondary, uPrimary, light) * (0.03 + light * 0.09 + fresnel * 0.22);
-    gl_FragColor = vec4(col * uDim * (0.8 + uPulse * 0.15), 1.0);
+    float lit = max(dot(n, normalize(vToLure)), 0.0) * uLure.w / (1.0 + dot(vToLure, vToLure) * 0.25);
+    vec3 col = mix(uSecondary, uPrimary, 0.5) * (0.03 + fresnel * 0.22) * uDim * (0.8 + uPulse * 0.4) + uAccent * lit * 0.35;
+    gl_FragColor = vec4(col, 1.0);
   }
 `;
 
@@ -76,13 +90,17 @@ const VEINS = /* glsl */ `
   uniform float uDim;
   uniform float uPulse;
   uniform float uTime;
+  uniform vec4 uKick;
   varying vec3 vLocal;
+  ${KICK_GLSL}
   void main() {
     float dist = length(vLocal.xy);
     float ripple = 0.5 + 0.5 * sin(dist * 10.0 - uTime * 2.7);
     float flecks = pow(0.5 + 0.5 * sin(dist * 54.0 + vLocal.y * 17.0), 12.0);
     vec3 col = mix(uPrimary, uSecondary, smoothstep(0.25, 2.0, dist) * 0.45);
-    col *= (0.37 + ripple * 0.18 + flecks * 0.36 + uPulse * 0.18) * uDim;
+    // each kick runs out along the rays, root to tip
+    float band = kickFlash(uKick, dist * 0.16, 5.0);
+    col *= (0.3 + ripple * 0.16 + flecks * 0.3 + uPulse * 0.15 + band * 1.5) * uDim;
     gl_FragColor = vec4(col, 1.0);
   }
 `;
@@ -103,7 +121,8 @@ function outlinePoint(outline, v, out) {
 
 function finPoint(outline, u, v, out) {
   outlinePoint(outline, v, out);
-  out.multiplyScalar(u);
+  // the rays leave a short arc inside the fin's fleshy root, not a single point
+  out.multiplyScalar(0.1 + 0.9 * u);
   out.z += Math.sin(u * Math.PI) * (0.09 + 0.075 * Math.sin(v * Math.PI));
   return out;
 }
@@ -183,53 +202,38 @@ const PECTORAL = [
   [0.98, -1.43, -0.04], [0.55, -1.62, 0.02], [0.09, -1.42, 0.06],
 ];
 
-const CREST = [
-  [0.09, 0.57, -0.11], [0.28, 1.00, -0.16], [0.55, 1.10, -0.15],
-  [0.84, 0.79, -0.13], [0.95, 0.42, -0.12], [0.88, 0.06, -0.11],
-];
-
 export class Fins {
-  constructor(body, head) {
+  constructor(body, kick) {
     this.uniforms = {
-      uTime: { value: 0 }, uFlutter: { value: 0.045 }, uDim: { value: 1 }, uPulse: { value: 0 },
+      uTime: { value: 0 }, uFlutter: { value: 0.06 }, uDim: { value: 1 }, uPulse: { value: 0 },
       uPrimary: { value: new THREE.Color('#54e6d9') },
       uSecondary: { value: new THREE.Color('#297fae') },
       uAccent: { value: new THREE.Color('#ffd283') },
+      uLure: { value: new THREE.Vector4(0, 2.5, 2, 1) },   // the lantern: world position, level
+      uKick: kick.uniform,
     };
     const makeMaterial = (fragmentShader, transparent = false) => new THREE.ShaderMaterial({
       vertexShader: VERTEX, fragmentShader, uniforms: this.uniforms,
       side: THREE.DoubleSide, transparent, depthWrite: !transparent,
       forceSinglePass: true, toneMapped: false,
     });
-    this.materials = [makeMaterial(MEMBRANE, true), makeMaterial(RIBS), makeMaterial(VEINS)];
+    const materials = [makeMaterial(MEMBRANE, true), makeMaterial(RIBS), makeMaterial(VEINS)];
+    const parts = fanParts(PECTORAL);
     this.pectoral = [];
-    this.crest = [];
-    const pectoral = fanParts(PECTORAL);
-    const crest = fanParts(CREST);
-    for (let i = 0; i < 2; i++) {
-      const side = i === 0 ? -1 : 1;
-      const p = this._fan(pectoral);
-      p.position.set(side * 1.22, 0.55, -0.43);
-      p.scale.set(side * 1.2, 1.18, 1);
-      body.add(p);
-      this.pectoral.push(p);
-      const c = this._fan(crest);
-      c.position.set(side * 0.77, 0.53, -0.50);
-      c.scale.set(side * 0.75, 0.76, 0.80);
-      head.add(c);
-      this.crest.push(c);
+    this.snap = [];
+    for (const side of [-1, 1]) {
+      const fan = new THREE.Group();
+      ['membrane', 'ribs', 'veins'].forEach((name, i) => {
+        const mesh = new THREE.Mesh(parts[name], materials[i]);
+        mesh.frustumCulled = false;
+        fan.add(mesh);
+      });
+      fan.position.set(side * 1.48, 0.34, -0.5);
+      fan.scale.set(side * 1.2, 1.18, 1);
+      body.add(fan);
+      this.pectoral.push(fan);
+      this.snap.push(new Spring({ stiffness: 55, damping: 6 }));
     }
-  }
-
-  _fan(parts) {
-    const group = new THREE.Group();
-    const names = ['membrane', 'ribs', 'veins'];
-    for (let i = 0; i < 3; i++) {
-      const mesh = new THREE.Mesh(parts[names[i]], this.materials[i]);
-      mesh.frustumCulled = false;
-      group.add(mesh);
-    }
-    return group;
   }
 
   setPalette(p) {
@@ -239,23 +243,22 @@ export class Fins {
     this.uniforms.uAccent.value.set(p.accent).multiplyScalar(glow);
   }
 
-  update(dt, t, audio, perf) {
+  update(dt, t, audio, perf, kick, lantern) {
     const awake = 1 - perf.sleep;
-    const flutter = (0.03 + perf.happy * 0.06) * awake + 0.014;
     this.uniforms.uTime.value = t;
-    this.uniforms.uFlutter.value = flutter + audio.bass * 0.02 * awake;
+    this.uniforms.uFlutter.value = (0.05 + perf.happy * 0.05 + audio.bass * 0.03) * awake + 0.02;
     this.uniforms.uDim.value = perf.dim * (1 + perf.wake * 0.65);
-    this.kick ??= new KickEnvelope(3.6);
-    this.uniforms.uPulse.value = this.kick.update(dt, t, audio, perf).flash * 0.9 + audio.bass * 0.4;
+    this.uniforms.uPulse.value = kick.flash * 0.9 + audio.bass * 0.4;
+    this.uniforms.uLure.value.set(lantern.world.x, lantern.world.y, lantern.world.z, lantern.level);
     for (let i = 0; i < 2; i++) {
-      const side = i === 0 ? -1 : 1;
-      const fin = this.pectoral[i];
-      fin.rotation.y = side * (0.045 + Math.sin(t * 0.79 + i * 0.7) * 0.045 + audio.bass * 0.035 * awake);
-      fin.rotation.z = side * (Math.sin(t * 1.1 + i * 0.7) * 0.023 + perf.happy * Math.sin(t * 3.5) * 0.026 - perf.sleep * 0.065);
-      fin.rotation.x = Math.sin(t * 1.05 + i * 0.7) * 0.035 + (Math.abs(perf.nod) < 2 ? perf.nod : audio.beat * 0.35) * 0.07;
-      this.crest[i].rotation.y = side * (audio.bass * 0.10 + Math.sin(t * 1.2 + i) * 0.04);
-      this.crest[i].rotation.z = side * (perf.happy * 0.035 + Math.sin(t * 1.3) * 0.018 - perf.sleep * 0.06);
+      const side = i === 0 ? -1 : 1, fin = this.pectoral[i], snap = this.snap[i];
+      if (perf.beatHit && awake > 0.5) snap.kick(-2.4);
+      const s = snap.update(dt);
+      // sculling: left and right alternate; a kick snaps both back before they settle
+      const scull = Math.sin(t * 0.79 + i * Math.PI) * (0.07 + 0.11 * awake);
+      fin.rotation.y = side * (0.1 + scull + s * 0.13 + audio.bass * 0.05 * awake);
+      fin.rotation.z = side * (Math.sin(t * 1.1 + i * 0.7) * 0.03 + perf.happy * Math.sin(t * 3.5) * 0.03 - perf.sleep * 0.1 + s * 0.04);
+      fin.rotation.x = Math.sin(t * 1.05 + i * 0.7) * 0.04 + perf.nod * 0.06;
     }
   }
 }
-

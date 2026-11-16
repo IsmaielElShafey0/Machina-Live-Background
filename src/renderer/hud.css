@@ -1,0 +1,344 @@
+/* The on-wallpaper widget (src/renderer/hud.js): one layout in three styles (full, minimal, clock).
+   Every size is in em, so the whole widget scales with the font size hud.js sets from the screen
+   shape. Colours arrive as --hud-a / --hud-b, the scene palette's primary and secondary. */
+
+#hud {
+  --hud-a: #00eaff;
+  --hud-b: #ff1f6d;
+  --hud-w: 17.5em; /* width of the spectrum block; hud.js sets it in whole device pixels */
+  --hud-ink: color-mix(in srgb, var(--hud-a) 10%, #fff);
+  --hud-a-soft: color-mix(in srgb, var(--hud-a) 68%, #fff);
+  --hud-b-soft: color-mix(in srgb, var(--hud-b) 74%, #fff);
+  /* scene.json "hud": { "font": "mono" } (the default): DIN display over a terminal face. */
+  --hud-display: Bahnschrift, "Segoe UI Variable Display", "Segoe UI", sans-serif;
+  --hud-text: "Cascadia Mono", Consolas, "Lucida Console", monospace;
+  --hud-title-track: 0.2em;
+  --hud-label-track: 0.14em;
+  /* A tight dark halo keeps every glyph readable over candles and white moons. */
+  --hud-halo: 0 0 0.18em rgb(0 0 0 / 0.95), 0 0.04em 0.75em rgb(0 0 0 / 0.8);
+
+  position: fixed;
+  right: 44px;
+  bottom: 92px;
+  isolation: isolate; /* own stacking context without a z-index: #fade must stay on top */
+  contain: layout style;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "head head"
+    "spec spec"
+    "meters meters"
+    "time chip"
+    "song song";
+  justify-items: end;
+  align-items: center;
+  width: var(--hud-w);
+  margin: 0;
+  padding: 0.15em 1.25em 0.15em 0;
+  border: 0;
+  font: 400 12px/1.25 var(--hud-text);
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: 0;
+  text-align: right;
+  white-space: nowrap;
+  color: var(--hud-a-soft);
+  text-shadow: var(--hud-halo);
+  pointer-events: none;
+  transition: opacity 1.2s ease;
+}
+#hud [hidden] { display: none !important; } /* hud.js hides whatever has no words to show */
+#hud[data-font="sans"] {
+  --hud-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --hud-text: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --hud-title-track: 0.16em;
+  --hud-label-track: 0.1em;
+}
+#hud[data-font="serif"] {
+  --hud-display: "Sitka Display", "Sitka Heading", Constantia, "Palatino Linotype", Georgia, serif;
+  --hud-text: "Sitka Small", "Sitka Text", Constantia, "Palatino Linotype", Georgia, serif;
+  --hud-title-track: 0.22em;
+  --hud-label-track: 0.12em;
+}
+/* Dimmed while the character sleeps or the wallpaper is paused; a clock is still read then. */
+#hud[data-state="standby"],
+#hud[data-state="paused"] { opacity: 0.5; }
+#hud[data-state="standby"][data-style="clock"] { opacity: 0.62; }
+#hud[data-state="paused"][data-style="clock"] { opacity: 1; }
+
+/* The backing: a pool of shade with no edge anywhere, so it reads as a deeper corner of the
+   picture and never as a box. Invisible over the dark scenery most scenes have there. It grows
+   with the block, and keeps some height around the two-line minimal style. */
+#hud::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: min(-70%, -4.5em) -45% min(-70%, -4.5em) -70%;
+  background: radial-gradient(ellipse closest-side at 56% 50%,
+    rgb(0 0 0 / 0.68) 0%, rgb(0 0 0 / 0.64) 40%, rgb(0 0 0 / 0.5) 64%, rgb(0 0 0 / 0.24) 84%, rgb(0 0 0 / 0) 100%);
+}
+/* The palette rule the block hangs from. */
+#hud::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: max(2px, 0.16em);
+  border-radius: 1em;
+  background: linear-gradient(var(--hud-a), var(--hud-b));
+  box-shadow: 0 0 0.2em rgb(0 0 0 / 0.8), 0 0 0.8em color-mix(in srgb, var(--hud-a) 50%, transparent);
+}
+
+/* ---------------------------------------------------------------- title */
+
+#hud .hud-head {
+  grid-area: head;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: baseline;
+  gap: 0.3em 0.7em;
+  max-width: 100%;
+  margin-bottom: 0.8em;
+}
+#hud .hud-title {
+  margin-right: calc(var(--hud-title-track) * -1); /* tracking leaves a gap after the last letter */
+  font: 600 1.5em/1.1 var(--hud-display);
+  letter-spacing: var(--hud-title-track);
+  color: var(--hud-ink);
+  text-shadow: var(--hud-halo), 0 0 1em color-mix(in srgb, var(--hud-a) 55%, transparent);
+}
+/* Long names of added wallpapers: smaller and tighter, then cut with an ellipsis. The padding keeps
+   the clip clear of the glyphs' halo. */
+#hud[data-long] .hud-title {
+  max-width: 100%;
+  margin: -0.4em -0.5em -0.4em -0.4em;
+  padding: 0.4em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 1.1em;
+  letter-spacing: 0.1em;
+}
+#hud .hud-tag {
+  margin-right: calc(var(--hud-label-track) * -1);
+  font-size: 0.875em;
+  letter-spacing: var(--hud-label-track);
+  color: var(--hud-b-soft);
+}
+
+/* ---------------------------------------------------------------- spectrum and meters */
+
+#hud .hud-spec {
+  grid-area: spec;
+  display: block;
+  margin-bottom: 0.6em;
+}
+#hud .hud-meters {
+  grid-area: meters;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 1.1em;
+  width: 100%;
+  margin-bottom: 0.9em;
+}
+#hud .hud-meter {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+}
+#hud .hud-meter-name {
+  font-size: 0.8em;
+  letter-spacing: var(--hud-label-track);
+  opacity: 0.85;
+}
+#hud .hud-meter-track {
+  flex: 1;
+  height: max(2px, 0.17em);
+  overflow: hidden;
+  border-radius: 1em;
+  background: rgb(255 255 255 / 0.17);
+  box-shadow: 0 0 0.3em rgb(0 0 0 / 0.7);
+}
+#hud .hud-meter-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--hud-a);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  will-change: transform;
+}
+#hud .hud-meter + .hud-meter .hud-meter-fill { background: var(--hud-b); }
+
+/* ---------------------------------------------------------------- clock */
+
+#hud .hud-time {
+  grid-area: time;
+  justify-self: start;
+  font: 500 1.08em/1 var(--hud-display);
+  font-variant-numeric: lining-nums tabular-nums; /* the shorthand above resets it */
+  letter-spacing: 0.06em;
+  color: var(--hud-ink);
+}
+#hud .hud-period {
+  margin-left: 0.4em;
+  font-size: 0.78em;
+  letter-spacing: 0.1em;
+  color: var(--hud-b-soft);
+}
+#hud .hud-date { display: none; grid-area: date; }
+#hud[data-noclock][data-style="full"] .hud-time { display: none; }
+
+/* ---------------------------------------------------------------- state chip */
+
+#hud .hud-chip {
+  grid-area: chip;
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  padding: 0.32em 0.75em 0.32em 0.7em;
+  border: 1px solid color-mix(in srgb, var(--hud-a) 42%, transparent);
+  border-radius: 2em;
+  background: rgb(0 0 0 / 0.34);
+  font-size: 0.83em;
+  line-height: 1;
+  letter-spacing: var(--hud-label-track);
+  color: var(--hud-ink);
+  transition: border-color 0.5s ease;
+}
+#hud .hud-state {
+  display: inline-block;
+  margin-right: calc(var(--hud-label-track) * -1);
+}
+#hud .hud-dot {
+  box-sizing: border-box;
+  width: 0.62em;
+  height: 0.62em;
+  border: 0.14em solid var(--hud-a);
+  border-radius: 50%;
+  background: var(--hud-a);
+  box-shadow: 0 0 0.6em var(--hud-a);
+  transition: background-color 0.5s ease, border-color 0.5s ease, box-shadow 0.5s ease;
+}
+#hud[data-state="sing"] .hud-chip { border-color: color-mix(in srgb, var(--hud-b) 60%, transparent); }
+#hud[data-state="sing"] .hud-dot { border-color: var(--hud-b); background: var(--hud-b); box-shadow: 0 0 0.8em var(--hud-b); }
+#hud[data-state="idle"] .hud-dot,
+#hud[data-state="standby"] .hud-dot,
+#hud[data-state="paused"] .hud-dot { background: transparent; box-shadow: none; }
+#hud[data-state="nosignal"] .hud-chip { border-color: color-mix(in srgb, var(--hud-b) 60%, transparent); color: var(--hud-b-soft); }
+#hud[data-state="nosignal"] .hud-dot { border-color: var(--hud-b); background: transparent; box-shadow: none; }
+
+/* ---------------------------------------------------------------- now playing */
+
+#hud .hud-song {
+  grid-area: song;
+  display: flex;
+  align-items: center;
+  gap: 0.55em;
+  width: max-content;
+  max-width: 150%; /* a long song title may reach past the block, toward the screen's middle */
+  margin-top: 0.85em;
+  font-size: 0.92em;
+  transition: opacity 0.6s ease;
+}
+#hud .hud-song[data-paused] { opacity: 0.55; }
+#hud .hud-note {
+  flex: none;
+  width: 0.95em;
+  height: 0.95em;
+  fill: var(--hud-b-soft);
+  filter: drop-shadow(0 0 0.15em rgb(0 0 0 / 0.9));
+}
+#hud .hud-song-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#hud .hud-song-title { color: var(--hud-ink); }
+#hud .hud-song-artist { margin-left: 0.7em; }
+
+/* ---------------------------------------------------------------- style: minimal */
+
+#hud[data-style="minimal"] {
+  grid-template-areas: "head chip" "spec spec";
+  column-gap: 0.9em;
+  width: max-content;
+  min-width: var(--hud-w);
+  max-width: 30em;
+}
+#hud[data-style="minimal"] .hud-head { margin-bottom: 0; }
+#hud[data-style="minimal"] .hud-title { font-size: 1.2em; }
+#hud[data-style="minimal"][data-long] .hud-title { font-size: 1em; }
+#hud[data-style="minimal"] .hud-spec { margin: 0.7em 0 0; }
+#hud[data-style="minimal"] .hud-tag,
+#hud[data-style="minimal"] .hud-meters,
+#hud[data-style="minimal"] .hud-time,
+#hud[data-style="minimal"] .hud-song { display: none; }
+
+/* ---------------------------------------------------------------- style: clock */
+
+#hud[data-style="clock"] {
+  grid-template-columns: auto;
+  grid-template-areas: "time" "date" "song";
+  width: max-content;
+  padding-right: 1.5em;
+}
+#hud[data-style="clock"] .hud-head,
+#hud[data-style="clock"] .hud-spec,
+#hud[data-style="clock"] .hud-meters,
+#hud[data-style="clock"] .hud-chip { display: none; }
+#hud[data-style="clock"] .hud-time {
+  justify-self: end;
+  font: 300 5em/0.86 var(--hud-display);
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: 0.01em;
+  text-shadow: var(--hud-halo), 0 0 0.5em color-mix(in srgb, var(--hud-a) 38%, transparent);
+}
+#hud[data-style="clock"] .hud-period {
+  margin-left: 0.5em;
+  font-size: 0.24em;
+  font-weight: 500;
+}
+#hud[data-style="clock"] .hud-date {
+  display: block;
+  margin-top: 0.75em;
+  font-size: 1.08em;
+  letter-spacing: 0.04em;
+}
+#hud[data-style="clock"] .hud-song { max-width: 26em; margin-top: 1em; font-size: 1em; }
+/* The terminal face sets its date the way it sets every other label. */
+#hud[data-style="clock"][data-font="mono"] .hud-date {
+  margin-right: calc(var(--hud-label-track) * -1);
+  font-size: 0.92em;
+  letter-spacing: var(--hud-label-track);
+  text-transform: uppercase;
+}
+#hud[data-style="clock"][data-font="serif"] .hud-time { font-weight: 400; }
+
+/* ---------------------------------------------------------------- left-hand corners */
+
+#hud[data-side="left"] {
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    "head head"
+    "spec spec"
+    "meters meters"
+    "chip time"
+    "song song";
+  justify-items: start;
+  padding: 0.15em 0 0.15em 1.25em;
+  text-align: left;
+}
+#hud[data-side="left"]::before { inset: min(-70%, -4.5em) -70% min(-70%, -4.5em) -45%; transform: scaleX(-1); }
+#hud[data-side="left"]::after { right: auto; left: 0; }
+#hud[data-side="left"] .hud-head { justify-content: flex-start; }
+#hud[data-side="left"] .hud-title,
+#hud[data-side="left"] .hud-tag { margin-right: 0; }
+#hud[data-side="left"][data-long] .hud-title { margin: -0.4em; }
+#hud[data-side="left"] .hud-time { justify-self: end; }
+#hud[data-side="left"][data-style="minimal"] { grid-template-columns: fit-content(70%) minmax(0, 1fr); grid-template-areas: "head chip" "spec spec"; }
+#hud[data-side="left"][data-style="clock"] { grid-template-columns: auto; grid-template-areas: "time" "date" "song"; padding-left: 1.5em; }
+#hud[data-side="left"][data-style="clock"] .hud-time { justify-self: start; }
+
+@media (prefers-reduced-motion: reduce) {
+  #hud, #hud * { transition: none !important; }
+}

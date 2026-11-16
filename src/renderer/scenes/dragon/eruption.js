@@ -24,68 +24,73 @@ const OVERDUE = 20;           // in steady loud music, a strong kick sets one of
 // ------------------------------------------------------------------ the mountains
 
 const MOUNTAIN = /* glsl */ `
-uniform float uTime, uDim;
-uniform vec3 uHot, uDeep, uGold, uRock;
+uniform float uTime, uDim, uFlash;
+uniform vec3 uHot, uDeep, uGold, uRock, uSky;
 uniform vec4 uV0, uV1;        // centre x, peak, half base, crater half width
 uniform vec2 uHeat;           // crater heat per volcano (flares on an eruption)
 uniform vec2 uFlow;           // brightness of the lava rivers
 uniform vec2 uReach;          // how far down the flanks the fresh lava has run (0..1)
 varying vec3 vL;
 ${NOISE}
+const float BASE = ${BASE.toFixed(1)};
 float top(float x, vec4 v, float seed){
   float ax = abs(x - v.x);
-  float u = clamp((ax - v.w) / (v.z - v.w), 0., 1.);
-  float h = (v.y - ${BASE.toFixed(1)}) * pow(1. - u, 1.7);
-  h -= smoothstep(v.w * 1.25, v.w * .5, ax) * .38;                     // the crater notch
+  float u = clamp((ax - v.w) / max(v.z - v.w, 1e-3), 0., 1.);
+  float h = (v.y - BASE) * pow(1. - u, 1.7);
+  h -= (1. - smoothstep(v.w * .5, v.w * 1.25, ax)) * .38;              // the crater notch
   h += (fbm3(vec2(x * .7, seed)) - .5) * (.5 + 1.4 * u) + (vnoise(vec2(x * 3.1, seed)) - .5) * .18;
-  return ${BASE.toFixed(1)} + h;
+  return BASE + h;
 }
 // Lava rivers: a few meandering channels from the crater rim down each flank.
 float rivers(vec2 p, vec4 v, float seed, float reach){
-  float f = clamp((v.y - p.y) / (v.y - ${BASE.toFixed(1)}), 0., 1.);  // 0 at the crater, 1 at the base
+  float f = clamp((v.y - p.y) / max(v.y - BASE, 1e-3), 0., 1.);       // 0 at the crater, 1 at the base
   float g = 0.;
   for (int k = 0; k < 4; k++) {
-    float fk = float(k), side = mod(fk, 2.) < .5 ? -1. : 1.;
+    float fk = float(k), side = k == 0 || k == 2 ? -1. : 1.;
     float spread = .35 + .5 * h11(seed + fk * 3.1);
     float cx = v.x + side * (v.w * .7 + f * (v.z - v.w) * spread) + sin(f * 9. + fk * 2.3 + seed) * .45 * f;
     float w = .05 + f * .16;
-    float len = .45 + .55 * h11(seed + fk * 7.7);                       // some rivers stop short
-    float on = smoothstep(min(reach, len) + .02, min(reach, len) - .06, f);
-    g = max(g, smoothstep(w, 0., abs(p.x - cx)) * on * (1. - f * .55));
+    float len = min(reach, .45 + .55 * h11(seed + fk * 7.7));           // some rivers stop short
+    float on = 1. - smoothstep(len - .06, len + .02, f);
+    g = max(g, (1. - smoothstep(0., w, abs(p.x - cx))) * on * (1. - f * .55));
   }
   return g;
+}
+// One volcano, drawn over what is already in pre / cov (premultiplied).
+void volcano(vec2 p, vec4 v, float heat, float flow, float reach, float seed, inout vec3 pre, inout float cov){
+  // The sky around the crater glows with its heat (added light, no coverage).
+  float dl = length((p - vec2(v.x, v.y + .6)) * vec2(.667, .909));
+  pre += (uHot * .7 + uDeep * .3) * (heat + uFlash * .12) * (exp(-dl * .42) * .16 + exp(-dl * 1.6) * .35) * (1. - cov);
+  float t = top(p.x, v, seed);
+  float aa = max(fwidth(p.y) * 1.2, 1e-4);
+  float c = 1. - smoothstep(t - aa, t + aa, p.y);
+  if (c <= 0.) return;
+  // Basalt flanks: dark, rim-lit at the silhouette, warmer near the crater, the sky on their ledges.
+  float n = fbm3(p * vec2(1.2, 2.2) + seed);
+  vec3 rock = uRock * (.35 + .7 * n) * (.75 + .5 * step(.5, fract(fbm3(p * .6 + seed) * 5.)));
+  float edge = smoothstep(t - .5, t, p.y);
+  float nearCrater = exp(-length((p - vec2(v.x, v.y)) * vec2(.385, .455)));
+  rock += (uHot * .8 + uDeep * .2) * (edge * .12 * (.3 + heat + uFlash * .5) + nearCrater * .25 * (.2 + heat));
+  rock += uSky * .25 * smoothstep(.45, .75, n) * (1. - nearCrater);
+  // Lava rivers flowing down; the crust moves with the flow. They surge with the kick.
+  float r = rivers(p, v, seed, reach);
+  float crust = .55 + .45 * vnoise(vec2(p.x * 6., p.y * 2.5 + uTime * 1.3 + seed));
+  vec3 lava = mix(uHot * 1.2 + uDeep * .2, uGold * 1.2, crust * .3) * crust;
+  rock = mix(rock, lava * (.35 + flow + uFlash * .3), clamp(r * (.25 + flow * .9 + uFlash * .2), 0., 1.));
+  // The crater itself: a churning lava lake just under the rim, crusted dark between its bright cells.
+  float bowl = (1. - smoothstep(v.w * .2, v.w * 1.1, abs(p.x - v.x))) * smoothstep(v.y - 1.1, v.y - .2, p.y);
+  float churn = fbm3(vec2(p.x * 3., p.y * 2. - uTime * .4 + seed));
+  vec3 lake = mix(uDeep * .5 + uHot * .25, uHot * 1.2 + uGold * .2, smoothstep(.35, .75, churn)) * (.45 + heat * .6 + uFlash * .3);
+  rock = mix(rock, lake, bowl * clamp(.5 + heat, 0., 1.));
+  rock = mix(rock, uSky * .16 + uHot * .03, .3);                       // distance haze
+  pre = rock * c + pre * (1. - c);
+  cov = max(cov, c);
 }
 void main(){
   vec2 p = vL.xy;
   vec3 pre = vec3(0.); float cov = 0.;
-  for (int i = 0; i < 2; i++) {
-    vec4 v = i == 0 ? uV0 : uV1;
-    float heat = i == 0 ? uHeat.x : uHeat.y, flow = i == 0 ? uFlow.x : uFlow.y, reach = i == 0 ? uReach.x : uReach.y;
-    float seed = float(i) * 17.3 + 3.;
-    // The sky around the crater glows with its heat (premultiplied: added light, no coverage).
-    vec2 d = (p - vec2(v.x, v.y + .6)) / vec2(1.5, 1.1);
-    pre += (uHot * .7 + uDeep * .3) * heat * (exp(-length(d) * .42) * .16 + exp(-length(d) * 1.6) * .35) * (1. - cov);
-    float t = top(p.x, v, seed);
-    float aa = fwidth(p.y) * 1.2;
-    float c = 1. - smoothstep(t - aa, t + aa, p.y);
-    if (c <= 0.) continue;
-    // Basalt flanks: dark, faintly rim-lit at the silhouette, warmer near the crater.
-    float n = fbm3(p * vec2(1.2, 2.2) + seed);
-    vec3 rock = uRock * (.35 + .7 * n) * (.75 + .5 * step(.5, fract(fbm3(p * .6 + seed) * 5.)));
-    float edge = smoothstep(t - .5, t, p.y);
-    float nearCrater = exp(-length((p - vec2(v.x, v.y)) / vec2(2.6, 2.2)));
-    rock += (uHot * .8 + uDeep * .2) * (edge * .12 * (.3 + heat) + nearCrater * .25 * (.2 + heat));
-    // Lava rivers flowing down; the crust moves with the flow.
-    float r = rivers(p, v, seed, reach);
-    float crust = .55 + .45 * vnoise(vec2(p.x * 6., p.y * 2.5 + uTime * 1.3 + seed));
-    vec3 lava = mix(uHot * 1.4 + vec3(.3, .12, 0.), uGold * 1.6, crust * .4) * crust;
-    rock = mix(rock, lava * (.35 + flow), clamp(r * (.25 + flow * .9), 0., 1.));
-    // The crater itself: a molten bowl just under the rim.
-    float bowl = smoothstep(v.w * 1.1, v.w * .2, abs(p.x - v.x)) * smoothstep(v.y - 1.1, v.y - .2, p.y);
-    rock = mix(rock, uGold * 1.5 + uHot, bowl * clamp(.35 + heat, 0., 1.));
-    pre = rock * c + pre * (1. - c);
-    cov = max(cov, c);
-  }
+  volcano(p, uV0, uHeat.x, uFlow.x, uReach.x, 3., pre, cov);
+  volcano(p, uV1, uHeat.y, uFlow.y, uReach.y, 20.3, pre, cov);
   gl_FragColor = vec4(pre * uDim, cov);
 }`;
 
@@ -201,8 +206,8 @@ export class Eruptions {
     const q = Math.min(1, Math.max(0.5, (quality.dust ?? 2000) / 2000));
     this.q = q;
     this.u = {
-      uTime: { value: 0 }, uDim: { value: 1 },
-      uHot: { value: new THREE.Color() }, uDeep: { value: new THREE.Color() }, uGold: { value: new THREE.Color() }, uRock: { value: new THREE.Color() },
+      uTime: { value: 0 }, uDim: { value: 1 }, uFlash: { value: 0 },
+      uHot: { value: new THREE.Color() }, uDeep: { value: new THREE.Color() }, uGold: { value: new THREE.Color() }, uRock: { value: new THREE.Color() }, uSky: { value: new THREE.Color() },
       uV0: { value: new THREE.Vector4(...VOLCANOES[0]) }, uV1: { value: new THREE.Vector4(...VOLCANOES[1]) },
       uHeat: { value: new THREE.Vector2() }, uFlow: { value: new THREE.Vector2() }, uReach: { value: new THREE.Vector2() },
     };
@@ -228,9 +233,10 @@ export class Eruptions {
     this.vents = VENTS.map(([x, z]) => {
       const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }));
       glow.position.set(x, BASE + 0.4, z); glow.renderOrder = -37.4; parent.add(glow);
-      // The eruption lights the wyrm from the side it happens on.
+      // The lava's light on the wyrm: low, in front and to the side, so it climbs the chest, the jaw
+      // and the undersides of the wings. It never goes out, and an eruption on its side flares it.
       const light = new THREE.PointLight(0xff6a20, 0, 16, 1.6);
-      light.position.set(x * 0.85, BASE + 2.2, z + 3); parent.add(light);
+      light.position.set(Math.sign(x) * 3.6, -1.0, 1.8); parent.add(light);
       return { x, z, glow, light, burst: 0, heat: 0, acc: 0, ashAcc: 0 };
     });
     // A flash over each crater.
@@ -254,15 +260,16 @@ export class Eruptions {
   _rand() { this._seed = (Math.imul(this._seed, 1664525) + 1013904223) >>> 0; return this._seed / 4294967296; }
 
   setPalette(p) {
-    const g = p.glow ?? 1;
-    const primary = new THREE.Color(p.primary), secondary = new THREE.Color(p.secondary), accent = new THREE.Color(p.accent);
+    const g = (p.glow ?? 1) * (p.lavaGain ?? 1);
+    const primary = new THREE.Color(p.lava ?? p.primary), secondary = new THREE.Color(p.lavaDeep ?? p.secondary), accent = new THREE.Color(p.accent);
     this.u.uHot.value.copy(primary).multiplyScalar(g);
     this.u.uDeep.value.copy(secondary).multiplyScalar(g);
-    this.u.uGold.value.copy(accent).lerp(primary, 0.35).multiplyScalar(g * 1.1);
-    this.u.uRock.value.set(p.armor ?? '#3b252b').multiplyScalar(0.16);
+    this.u.uGold.value.copy(accent).lerp(primary, 0.55).multiplyScalar(g);
+    this.u.uRock.value.set(p.armor ?? '#3b252b').multiplyScalar(0.14);
+    this.u.uSky.value.set(p.sky ?? '#1b5263');
     const l = this.lava.mesh.material.uniforms;
     // Molten colours from the palette: a gold-orange core, the flame colour, cooling to crimson.
-    l.uCore.value.copy(primary).lerp(accent, 0.55).multiplyScalar(1.15 * g);
+    l.uCore.value.copy(primary).lerp(accent, 0.4).multiplyScalar(1.1 * g);
     l.uHot.value.copy(primary).multiplyScalar(0.95 * g);
     l.uMid.value.copy(primary).multiplyScalar(0.55).add(secondary.clone().multiplyScalar(0.25)).multiplyScalar(g);
     l.uCool.value.copy(secondary).multiplyScalar(0.45 * g);
@@ -282,7 +289,6 @@ export class Eruptions {
       const half = tanX * Math.max(1, cam.position.z - z);
       v.x = Math.sign(x) * Math.min(Math.abs(x), half * 0.8);
       v.glow.position.x = v.x;
-      v.light.position.x = v.x * 0.85;
     });
   }
 
@@ -378,8 +384,10 @@ export class Eruptions {
   update(dt, t, audio, perf) {
     if (!(dt > 0)) return;
     dt = Math.min(dt, 0.05);
+    const flash = perf.kick ? perf.kick.flash : audio.beat;
     this.u.uTime.value = t;
     this.u.uDim.value = perf.dim;
+    this.u.uFlash.value = flash;
     this.since += dt;
 
     // Hard beats set a volcano off; ordinary strong kicks make the other one spit.
@@ -418,7 +426,7 @@ export class Eruptions {
       const fl = this.flashes[i];
       fl.visible = !this.disabled;
       fl.scale.setScalar(2.2 + flare * 5);
-      if (this.flashColor) fl.material.color.copy(this.flashColor).multiplyScalar((0.12 + flare * 0.55) * perf.dim);
+      if (this.flashColor) fl.material.color.copy(this.flashColor).multiplyScalar((0.12 + flash * 0.1 + flare * 0.55) * perf.dim);
       // An occasional lazy puff keeps the smoking vents alive between eruptions.
       if (this._rand() < dt * 0.35 * this.q) this._puff(x, peak, crater, 0.15);
     }
@@ -435,10 +443,11 @@ export class Eruptions {
       }
       v.heat += (0 - v.heat) * (1 - Math.exp(-dt * 1.6));
       const flick = 0.85 + 0.15 * Math.sin(t * 31 + v.x) * Math.sin(t * 19);
-      v.glow.visible = !this.disabled && v.heat > 0.02;
-      v.glow.scale.setScalar(1.2 + v.heat * 1.8);
-      if (this.flashColor) v.glow.material.color.copy(this.flashColor).multiplyScalar(v.heat * 0.42 * flick * perf.dim);
-      v.light.intensity = this.disabled ? 0 : v.heat * 26 * flick * perf.dim;
+      v.glow.visible = !this.disabled;
+      v.glow.scale.setScalar(1.2 + v.heat * 1.8 + flash * 0.3);
+      if (this.flashColor) v.glow.material.color.copy(this.flashColor).multiplyScalar((0.05 + flash * 0.1 + v.heat * 0.42) * flick * perf.dim);
+      const slow = 0.85 + 0.15 * Math.sin(t * 1.7 + v.x) * Math.sin(t * 0.9 + v.z);
+      v.light.intensity = ((7 + audio.bass * 6 + flash * 9) * slow + (this.disabled ? 0 : v.heat * 26 * flick)) * perf.dim;
       this.flash = Math.max(this.flash, v.heat * 0.7);
     }
     this.u.uHeat.value.set(this.state[0].heat, this.state[1].heat);

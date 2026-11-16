@@ -1,79 +1,58 @@
 # Aiko: Neon Idol
 
-Aiko is an original virtual pop performer singing on a glass-railed rooftop above a neon city at night: long dyed twin-tails, cat-ear headphones with a headset mic, a techwear jacket with neon trim, and a concert spectrum ring behind her. HUD: **AIKO / // NEON IDOL / SINGING**.
+A virtual idol sings on a glass-railed rooftop above a moonlit neon city and river. Everything is procedural: her artwork is drawn on canvases in code at load, the city, sky, floor and effects are shaders and simple meshes. Nothing is downloaded.
 
-## Reference pass
+## The character (fixed design)
 
-The world was rebuilt toward a reference painting of the same character on a rooftop over a river city:
+Aiko follows the owner's reference portrait and does not change with the palette: long wavy dark-brown hair with side-swept bangs parted on her right and a long lock over part of her left eye, pale blue eyes, a thin black choker, a black camisole with fine straps, an oversized navy denim jacket worn off her left shoulder (brass buttons, flap chest pockets) and over-ear headphones (band over the crown, cups over the ears, both cups equally bright). Palettes tint only the neon: city, rail, speakers, halo, the jacket's EL wire and the headphone LEDs.
 
-- **Sky (`skyline.js`):** a deep violet gradient with drifting cloud banks lit from below by the city, twinkling stars (brighter with the highs) and three searchlight shafts sweeping up from the skyline.
-- **City (`skyline.js`):** two procedural skyline layers evaluated per pixel in a shader, so they stay crisp at any resolution for one draw call each. Buildings have setbacks, slanted and pitched crowns, masts with blinking aviation lights, roof neon, edge tubes, vertical signboards and grids of lit windows in the palette's two neon colours plus warm white. A few towers are live equaliser facades whose lit rows climb with the spectrum.
-- **River:** the far layer stands on a river that mirrors it with rippling, vertically smeared reflections. It has an embankment with lamps and a moving light trail, an arched bridge on the left and a suspension bridge with lit cables on the right. The near towers reflect onto the same water.
-- **Spire:** a broadcast tower on the right, with a banded hex shaft, neon edge strips, a lit deck, a tilted halo ring and a needle with an aviation light.
-- **Rooftop (`rooftop.js`):** a glass balustrade (tinted glass, metal posts and handrail) with a neon strip along the top (secondary colour on the left, primary on the right), a base strip and floor lamps at the posts. Planters at the corners hold drooping leaves rim-lit by the neon. The rain-wet tiled floor reflects the neon strip, lamps, glass and city as streaks; the reflection is traced against the rail plane, so it flashes with the same uniforms as the lights.
-- **Character:** the art is unchanged apart from new glow layers. A neon rim light runs inside the outer edge of each twin-tail (secondary on the left, primary on the right) and bends with the hair spring.
+Hair rules: every piece is one continuous `Sheet` painted by `paintHair` as brushed strands (hair.js, configured in art.js). Only the outer edge of a piece is inked, there are no outlined locks inside it and no flat fills; the crown stands slightly proud of the headphone band all round. The bangs are side-swept from the part as one smooth mass: the short sheet's inner edge tucks under the main sheet (no skin at the parting), and the main sheet's lower edge runs as one diagonal from the brow across the outer third of her left eye, where the same surface gathers into a broad lock that falls past the cheek. Tips along that edge are shallow and uneven, never wedges of forehead.
 
-## Beat glow
+## Files
 
-One shared envelope drives every light: a kick flash that lasts about 0.4 s, light waves that run outward from Aiko across the city, and a smoothed vocal level.
-
-| On the kick | With her voice |
+| file | what it holds |
 | --- | --- |
-| City windows brighten, extra windows flick on, signs flare, and rings of light sweep outward through the skyline | Secondary-colour windows brighten |
-| Rail neon, base strips, planter strips and floor lamps flash, and so do their floor reflections and glass spill | The left rail neon rises with the vocal |
-| Spire ring, bands and needle light flare; the searchlights surge | The mic LED glows as she sings |
-| Ear fins, headphone drivers, jacket trim and hair rims flare | The choker gem and headphone drivers glow |
+| `index.js` | `createScene`: camera, the `post` look, wiring |
+| `character.js` | `Aiko`: the layer stack, rig, acting, light levels |
+| `art.js` | the painted layers (face, body and jacket, wire, headphones, hair configuration) and `texture()`, which also builds each layer's aux map |
+| `hair.js` | `Sheet` and `paintHair` |
+| `material.js` | `artMaterial` (relit painted layer), `wireMaterial` (EL wire), `ringMaterial` (cup LED ring), the shared shell and tint GLSL |
+| `face.js` | `IdolFace`: analytic eyes, brows and mouth |
+| `world.js` | `IdolWorld`: Stage (lights, halo, beams), petals, bursts, hearts, mist |
+| `skyline.js` | sky, moon, two city layers with river and bridges, the spire |
+| `rooftop.js` | wet floor, glass rail, lamps, speakers, planters |
 
-Check it with `--view=nobeat` (calm baseline) against `--view=beat` (a kick lands just before the capture). `shots/beat-glow-calm-vs-kick.jpg` shows both.
+## How she is built
 
-## Techniques and required features
+- **2.5D stack.** About a dozen painted planes, parented group -> body -> head, drawn in an explicit `renderOrder`. Depth follows the anatomy: cups and skull outline on the head's own plane, the face on a shell that bulges forward, the bangs on a wider shell in front of it, the back hair behind. A head turn therefore slides the features over the face and the face over the hair; the torso leans and shifts with it.
+- **Relighting.** Nothing in three's light rig reaches flat art, so `artMaterial` lights it. Each layer has a small aux map: the outward direction and nearness of its silhouette edge (from a blurred copy of its alpha) and, for hair, the position along each strand. From it the shader adds a neon rim (secondary colour on her right, primary on her left, each only on its own side), a broad wash of the same two colours across fabric and skin, an ambient tint and the standby dim. Kicks alternate which side takes the full flash; levels are capped so the neon keeps its hue.
+- **Hair.** The bright sheen band is computed live from the strand map and slides as she nods; a second band sits further down the long hair. The vertex shader sways each piece from one damped spring, adds a travelling wave and sends every kick down the hair as a ripple.
+- **Face.** Painted in passes: base gradient, soft cheek and socket forms, the bangs' cast shadow (soft fall plus a crisp cel edge), one cel shadow down the side away from the light, a small nose, blush with hatch strokes on its own layer, and the head's shadow on the neck.
+- **Eyes** (`face.js`, shader): large irises with a depth gradient, limbal ring, fibres, the lid's shadow, catch-lights that lag the iris, a neon crescent that flares on the kick, a tapered upper lash line with a wing, lower lashes, lid crease and tapered brows. Pupils follow `perf.eye`; lids follow `perf.eyeOpen` and tighten with `perf.effort`; brows follow `perf.brow`; `perf.happy` brings the `^ ^` smile, standby a closed downward arc, `perf.wake` a star in each eye. Lashes and brows are drawn once more, faintly, over the bangs.
+- **Mouth** (`face.js`, shader): one continuous shape from `perf.mouth.open / wide / round` (the opening is fed straight through, never re-widened). Soft lips, a lit cavity that deepens to the throat, an upper tooth ribbon with its shadow, lower teeth on wide vowels, a tongue with groove and highlight, a wet inner rim. The line ends in round points. Being a drawing, it can never show the background; `--view=mouthsides` paints the opening green and `camera.closeup.mouth` aims `--view=mouthcam`.
+- **Jacket.** Denim with twill and slubs, a dropped armhole, yoke and panel seams with double topstitching, pocket patches and flaps, brass buttons, bound buttonholes, fold shading and the front locks' shadows. The EL wire runs just inside the edge of every panel, collar and flap: a dark casing painted on the fabric and a light core (`wireMaterial`) that shares its level with the headphone LEDs. Each kick runs down it from the collar to the hem.
+- **Headphones.** Painted with form shading (band, sliders, yokes, cushions, shells). Each cup's outer plate carries a 24-segment LED ring driven by the spectrum (lows at the bottom), a hairline ring and a hub that answers her voice.
 
-| Requirement | Implementation |
+## Required features
+
+| feature | how |
 | --- | --- |
-| 1. Centered chest-up hero, dark world | Layered canvas vector artwork on transparent planes. Full camera at `[0,1.35,8.8]` looking at `[0,1.33,0]`. |
-| 2. Continuous singing mouth | `face.js` shapes width, height, corners and roundness from `perf.mouth.open/wide/round`. Teeth and tongue are clipped to a dark cavity in one shader pass; a collapsed curve becomes the closed smile. |
-| 3. Expressive eyes | Shader lids use `eyeOpen`; `perf.look` moves pupils and highlights; high `happy` adds blush and a closed-eye smile; sleep shuts the lids; wake adds glints. |
-| 4. Head and body motion | Head uses `yaw/pitch/roll + nod`; breathing and kick bob move the body; a damped spring bends the twin-tails. |
-| 5. Beat flashes, bass core, sub pump | See *Beat glow*. `audio.sub` pumps the hair length and halo radius. |
-| 6. Spectrum and shockwaves | `IdolStage` subclasses `Stage`: 96 log bins mirrored into 192 rounded bars with peak caps; strong kicks emit ring waves and heart accents. |
-| 7. Neon key/rim/bloom | Painted cel key light; palette rim layers respond to `perf.glow.mid/core`; Stage key, rim and under lights; emissive accents feed the bloom. |
-| 8. Atmosphere | Cherry-blossom petals (they fade below the rooftop floor), note/star bursts, light shafts, searchlights, clouds and stars. |
-| 9. Standby and wake | `perf.dim` dims the art, city, neon and effects; she droops and closes her eyes with floating z/Z glyphs; wake adds glints, flashes and a 32-particle flourish. |
-| 10. Three live palettes | Sakura Neon, Midnight Aqua, Citrus Pop. The city, rooftop and glows take their colours from the palette. |
-| 11. Performance | City and sky are three shader planes; rooftop and spire geometry is merged; particles are pooled; no per-frame allocations. |
-| 12. No renderer errors | All seven final logs are clean (`shots/anime/work/final-*.log`). |
+| Bust framing | fov 30, camera `[0, 1.35, 8.8]`, `minAspect` 1.62; camera life on |
+| Mouth | see above |
+| Eyes | see above |
+| Head and body motion | `perf.yaw / pitch / roll / nod`, breathing, beat bob, torso lean, hair spring |
+| Beat flashes | everything follows `perf.kick`, each light later the further it is from her: cup rings and rims (0), jacket wire (collar to hem), rail (0.10 s), lamps (0.16 s), spire (0.18 s), planters (0.22 s), every building on its own delay, then a ring of light across the city per kick (pool of six). Voice drives the cup hubs, the choker glow, the rail's left neon and the secondary windows |
+| Bass core / sub pump | two speaker stacks: woofer cones pump with `audio.sub`, their rings burn with the bass |
+| Spectrum and waves | Stage halo: 192 tapered bars with peak caps, eight pooled shockwave rings; rings of hearts once a bar from a pool of four (none restarted) |
+| Lighting and bloom | Stage key and rims for the terrace props; the character is lit by `artMaterial` |
+| Atmosphere | petals behind her, a few large soft ones in front at the frame's edges, note and star bursts on kicks, mist over the river, searchlights, beams |
+| Standby | everything dims with `perf.dim`, eyes close, head droops, a cool cast, `z` glyphs; waking bursts and sparkles |
+| Palettes | Sakura Neon, Midnight Aqua, Citrus Pop |
+| Any screen shape | all layers span 4:1; on tall screens `setView` raises the towers, moves the spire in beside her and lifts the moon above the halo |
+| Look | `post`: neutral tone curve (painted colours reach the screen), no scanlines, low edge-only fringe, far-field depth of field on high / ultra |
 
-## Final stats
+## Budget (1080p, high tier)
 
-Sequential renders, high quality, demo audio. Every capture has zero renderer errors.
+About 94 draw calls, 32k triangles, 1.7 to 2.6 ms a frame on a shared machine. Character textures are about 72 MB (were 187 MB): the mirrored back-hair halves share one texture, sparse layers were replaced by shaders, sizes follow `quality.textureScale`, and each canvas is released once uploaded. `update()` allocates nothing.
 
-| Snapshot | Draw calls | Triangles | avgFrameMs | FPS | Luma | Clipped |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `full.png` | 97 | 21,510 | 1.82 | 58.5 | 63 | 0.0% |
-| `mouth-open.png` | 90 | 21,314 | 1.94 | 58.8 | 92 | 0.1% |
-| `mouth-closed.png` | 90 | 21,314 | 1.73 | 58.8 | 89 | 0.1% |
-| `standby.png` | 94 | 20,422 | 1.67 | 59.4 | 20 | 0.0% |
-| `palette-sakura.png` | 97 | 21,510 | 1.81 | 58.8 | 61 | 0.0% |
-| `palette-aqua.png` | 97 | 21,510 | 1.65 | 58.8 | 66 | 0.0% |
-| `palette-citrus.png` | 97 | 21,510 | 1.68 | 58.5 | 65 | 0.0% |
-
-Before this pass the full shot measured luma 25 with 69 draw calls; the brighter city brings it close to the reference.
-
-## Known limitations
-
-- This is a 2.5D portrait for the supplied cameras and modest head turns. The skyline layers are flat planes with parallax, not a 3D city.
-- The city's per-pixel shader is cheap at 1080p (58+ fps in snapshots); very large or high-DPI wallpapers run it per pixel too.
-- Snapshots do not prove continuous mouse tracking or every kick; those are covered in code and the `beat`/`nobeat` views.
-- The Windows shader compiler prints warning X3577 about an unnecessary `isnan()` check in the shared render pipeline. It is a warning, not an error.
-
-## New character from the user's reference (2026-10-13)
-
-The idol was redrawn from a reference portrait supplied by the user: long, wavy dark-brown hair with full side-swept bangs parted on her right and a fine lock between the eyes, pale blue eyes with soft round catch-lights, a thin black choker, a black camisole with fine straps, and an oversized navy denim jacket worn off her left shoulder (standing collar on her right, brass buttons, flap chest pockets, topstitching and twill). Her hair is built from procedural wavy locks (`lock()` in `art.js`): a back-hair mass in two swaying halves, two front locks pouring over the shoulders, and the bangs.
-
-She wears over-ear headphones: the padded band rides over the crown of her hair, metal sliders and yokes come down at the temples, and the cups sit over her ears at the side of the head (between eye and mouth level) with the cushions against her head. The LED rings on the cups (secondary on her right, primary on her left) flare on kicks and glow with her voice; slider LEDs blink on the beat. The jacket's outer edges catch the city's neon and pulse with the kick.
-
-The character's colours are fixed to the reference in every palette; the palettes change the city, the neon and the headphone LEDs. The cat-ear fins and headset mic of the previous design are gone.
-
-Follow-up (2026-10-13): no hair area is a flat fill any more: the crown and the back-hair mass are painted as flowing strands (`strandFill`), and the bangs are three depths of pointed locks (no solid fringe). A long lock falls over the outer part of her left eye. The two headphone LED colours are balanced to the same luminance (`ledColors` in `art.js`), so neither cup outshines the other in any palette. The jacket's neon lines are now piping sewn just inside the edges of each panel, collar and pocket flap (clipped to the fabric), and they flash at the same level as the headphone LEDs.
-
-Hair rework (2026-10-15): the hair is no longer built from separately outlined locks stacked on each other. Each piece (crown, bangs, back hair, front locks) is one continuous sheet (`hair.js`): a surface spanned by guide curves, with strands flowing from the part and crown into pointed locks cut from the same surface, so the locks gather into their points without seams. It is painted as hundreds of overlapping strands shaded by lock volume, a root shadow and an anime sheen band, softened on a scratch canvas, with fine fibres and sheen streaks on top; only the outer edge is inked. The crown stands slightly proud of the headphone band all round (no gap at the top left), the band casts a soft shadow on the hair, and the bangs cast a soft shadow on the forehead. Hair textures ignore the palette, so they are drawn once and kept across palette switches.
+Review flags: `nohalo`, `nobeams` (Stage beams and the sky's searchlights), `nodust` (petals and bursts), `mouthsides`.

@@ -1,63 +1,53 @@
 # Xeno: Deep Signal
 
-VOX-9, an alien envoy, sings inside a living starship's resonance chamber. A neural net glows through the skin of its cranium and pulses with the bass, and its huge almond lenses hold a slow nebula.
+Xeno, an alien envoy, sings in the living cathedral of a deep-space resonance chamber: bone ribs close overhead in pointed arches, haze hangs between the bays, jellies drift through the nave, and a shaft of light stands behind the singer. Light lives inside the envoy (lattice under the cranium, irises, throat, the organ in its chest) in the palette's secondary colour; the chamber around it glows in the primary.
+
+## Files
+
+| file | what it holds |
+| --- | --- |
+| `index.js` | scene contract, the `post` look, camera life, the shared kick envelope |
+| `envoy.js` | head and neck (one SDF sculpt), GPU rig, eyes and lids, mouth lining and teeth, markings, barbels |
+| `suit.js` | carapace (SDF sculpt), its emissive map, the resonance organ, the hood |
+| `chamber.js` | `AlienStage`: light rig, spectrum halo and sonar pings, spores, vault shafts |
+| `nexus.js` | cathedral: ribs and keystones, script on the gate arch, crystals, haze, far wall, deck, foreground |
+| `biome.js` | jellies, pod pillars, lure tendrils |
+| `organic.js` | tapered tube builder, small helpers, the five-stroke script |
 
 ## Model
 
-The head (`envoy.js`) is sculpted from signed-distance fields (`core/sdf.js`) and cached in IndexedDB after the first load. The suit (`suit.js`) and chamber (`chamber.js`) are kept from the previous version.
-
-- **Head:** an elongated cranium tilted back, with an occipital bulb, a narrow face tapering to a fine chin, cheekbones, temple ridges, a brow line, a low nose ridge with slit nostrils, and a neck that runs into the suit.
-- **Eyes:** almond sockets tilted at the outer corners, holding glossy lenses (flattened spheres).
-- **Jaw:** hinged near the ear, so the chin swings down rather than back. It has a lower lip and a small trough. The upper lip is part of the head.
-- **Mouth interior:** a sealed, near-black bag pinched shut at the back, with a soft glow deep in the throat.
-- **Skin:** smooth and wet, with a sheen and a palette rim term. `core/skin.js` adds a neural network of glowing seams masked to the cranium (per-vertex `aGlow`), fading out over the face.
+- **Head and neck** are one surface, polygonized at cell 0.02 with two relax passes (about 79k triangles). Baked per vertex: occlusion (`aAO`), thinness (`aThin`), colour zones (dark petrol dome, pale muzzle and throat, saturated lips and socket rims, dark wet flesh inside the mouth), the lattice mask (`aGlow`), distance from the brow gem (`aDist`) and the jaw weight (`aJaw`).
+- **Nothing is re-uploaded per frame.** The jaw, the neck (its base stays with the body while the head turns), the brow, cheek and nostril offsets, the swelling throat pouch and the throb of the lobes are all applied in the vertex shader. A coarse copy of the sculpt (cell 0.05) casts the shadow; the fine mesh is drawn once.
+- **The mouth is sculpted open** (`JAW_BIND`) and closes by turning the jaw back up: a slit thinner than a mesh cell cannot be meshed cleanly, and that is what tore the old corners. The lower lip takes less of the jaw's travel toward the corners, which are pinned, so the opening is an almond.
+- **Skin** (`core/skin.js`): fine pores, occlusion, a two-colour fresnel rim (primary left, secondary right), back-light transmission through thin parts (lips, nostrils, ear slits, socket rims) from the shaft's position, glowing seams under the dome with a front that runs from the brow gem to the nape on each kick, and clouds of light at two parallax depths below them. The dome is glossier than the face.
+- **Carapace**: three stepped lames per shoulder, clavicle ridges, gorget, sternum cradle, costal plates and seam grooves in one SDF shell (front only, about 50k triangles). A canvas emissive map (channels, forking capillaries, photophores, short inscriptions) is projected from the front; a wave runs out from the organ on each kick.
 
 ## Required features
 
 | Feature | Implementation |
 | --- | --- |
-| Bust framing | Front camera; head at 1.12× scale above the suit |
-| Mouth | The jaw rotates (up to 0.19 rad) and drops with `perf.mouth.open`; `wide`/`round` scale its width. Dark interior with a throat glow |
-| Eyes | Nebula iris shader; the pupil tracks `perf.look`; a happy crescent; nictitating membranes close from the corners on `eyeOpen` (blinks, sleep); a flare on beats and wake |
-| Head and body | `yaw/pitch/roll + nod`; the suit breathes; beat bob |
-| Beat flashes | The neural net flares on beats; the suit's capillaries and resonator pulse (`suit.js`) |
-| Core | The sternum resonator pumps with bass and sub (`suit.js`) |
-| Spectrum + waves | `AlienStage` (`chamber.js`): runic spectrum ring, peak caps and shockwaves |
-| Lighting | Key light, palette rims, the rim term on the skin |
-| Atmosphere | Spores, bursts and tendrils (`chamber.js`) |
-| Standby | Dims, the membranes close, the net fades; wake flashes |
-| Palettes | Bioluminescent, Ultraviolet, Acid Bloom |
+| Bust framing | fov 30 at `[0, 1.56, 9.6]`, head at 1.12× above the carapace |
+| Mouth | `perf.mouth.open` → jaw angle (`pow(open, 0.9) × 0.27` rad from closed, unchanged); `wide` / `round` scale the jaw's width. A `MouthCavity` lining fitted to the sculpt with `segmentHit`: its rim ends inside the lips and beyond the corners, its floor takes the skin's own jaw weights. Teeth are instanced and seated on the lining every frame (no visibility switch); a tongue rides the jaw |
+| Eyes | obsidian `MeshPhysicalMaterial` lenses (real reflections) with an iris injected at three parallax depths; the iris follows `perf.eye`, the slit pupil widens with the level and narrows on a kick; flare is iris colour, capped. Two geometric lids per eye turn about the lens axis: blinks, a raised lower lid for `happy` and `effort`, closed lids with a lit sliver in standby; a nictitating film leads the blink |
+| Head and body | `yaw / pitch / roll + nod`; the bust breathes and bounces on a spring; brow, cheeks and nostrils follow `perf.brow / smile / breath` |
+| Secondary motion | hood (springs: flare per kick, wider on `perf.phrase`, held through a drop, lag behind the head), two barbels on springs, throat pouch (`perf.sing`, voice), gills (bass, snare) |
+| Beat flashes | one `KickEnvelope` for the scene. Lattice front, markings, eyes, teeth, gills, organ, carapace map and seams, hood, barbels, halo, rib veins (floor to apex, bay after bay), script on the gate arch, crystals, keystone seeds, deck rings, jellies, pods, lures, haze, shafts, nebula, giant, light shaft |
+| Core | the resonance organ swells with `audio.sub` and lights chin and chest (Stage core light) |
+| Voice | throat light, throat pouch, brow gem, eyes, inscriptions |
+| Spectrum + waves | Stage halo: 192 bars with caps; ten pooled pings that start behind the first rib bay. Deck rings: a pool of ten, a new ring takes a free slot |
+| Lighting | warm key upper left (shadows), narrow rims from behind, back spot at the shaft, secondary floor bounce, organ light, weak frontal fill |
+| Atmosphere | spores (bokeh in front of the focus), kick puffs from the shoulders, two vault shafts, haze cards, foreground fronds and lens spores |
+| Standby | everything dims, lids close, the hood droops; waking flares the lattice and releases spores |
+| Palettes | Bioluminescent, Ultraviolet, Acid Bloom, Auric Indigo (primary = chamber, secondary = the envoy's inner light); extra keys `skin`, `shell`, `shadow` |
+| Any screen shape | `setView`: side aisles (instanced arches), spread jellies and a brighter nebula past 2:1; on tall screens the vault closes above the envoy, the giant moves up, jellies rise and the haze thins with the camera's pull-back |
+| Look | no scanlines, fringe 0.3, wide soft bloom, streak 0.1, depth of field and rays from the shaft (high / ultra), per-palette shadow tint |
+| Quality tiers | `fx` gates haze cards, foreground, jelly count; `textureScale` the emissive map; `cellSize` the sculpts |
 
-## Final stats (snapshot, full shot)
+## Stats (high tier, 1920×1080)
 
-79 draw calls, about 324k triangles (including the shadow pass), 1.5 ms per frame, zero renderer errors.
+84 draw calls, about 256k triangles plus the shadow proxy, 1.3–1.7 ms per frame, no renderer errors or shader warnings. Battery tier: 67 draw calls, 167k triangles.
 
-## Known limitations
+## Limits
 
-- The first load meshes the head, which takes under a second; later loads use the IndexedDB cache.
-- The neural net is a procedural cell network, not authored anatomy.
-
-## Reference pass (cathedral)
-
-The chamber was rebuilt toward a reference painting of the envoy in a biomechanical cathedral (`nexus.js`):
-
-- **Ribs:** glossy black organic ribs, bundled in threes and fours, rise from the floor on both sides and sweep overhead into pointed arches, four bays deep. A thin vein runs along the bundles (primary and secondary colours by bay). The old thin ribs are hidden.
-- **Far wall:** a shaft of light behind the envoy, receding arch outlines of the far nave, and floor mist.
-- **Crystals:** faceted teal crystal clusters hang from the walls on both sides, raked by their own small light, with a soft halo.
-- **Floor:** a black mirror with five breathing, dashed rings around the envoy, reflections of the light shaft and the crystals, and fog toward the back.
-
-**Beat glow:** on each kick the rib veins light up bay by bay from front to back, a ring of light runs out across the floor, the crystals flare, the light shaft swells, and on the envoy the neural net, eyes, suit glyphs, nerves, trim and sternum gem all surge. The voice brightens the eyes and the gem. Compare `--view=nobeat` with `--view=beat`.
-
-## Mouth fix
-
-The mouth interior was a near-black bag with one magenta dot, which read as a black circle. It now uses the shared `core/mouth.js` shading: dark violet lining, light falling on the floor behind the lips, a thin wet inner-lip rim, a faint magenta glow deep in the throat, and a glossy tongue resting in the jaw's trough.
-
-## Envoy and chamber rework (2026-10-13)
-
-- **Head (`envoy.js`):** re-sculpted as a classic, elegant envoy: tall cranium over a low sagittal crest and swept temporal lobes, high cheekbones over soft hollows, a small muzzle and narrow chin, ear slits. The almond lenses share the sockets' exact orientation, so they fill the openings instead of sitting in heart-shaped holes; the lens shader has a nebula iris with a limbal ring and slit pupil that track the cursor, fixed studio reflections, a fresnel rim and a rising lower lid when happy. A brow gem and rows of bioluminescent dots along the brows, cheekbones and temples ripple outward on every kick.
-- **Jaw:** a real mandible. Every sculpt vertex below the lip line and forward of a hinge just in front of the ear is skinned to the jaw with a smooth weight: sharp across the slit (the lips part cleanly), wide along the jaw line (the cheeks stretch), and soft at the corners (the lower lip's centre follows the jaw fully, the corners stay pinned), so the opening is an almond, not a box. The jaw rotates up to 0.27 rad and glides slightly forward like a condyle. The `MouthCavity` floor uses the same corner falloff (new optional `followUV` in `core/mouth.js`). Small pearl teeth line both lips.
-- **Waves:** the floor's kick ring was a single ring that restarted on every kick. There are now ten independent rings: each kick launches its own and earlier rings keep travelling outward, so a run of beats leaves a train of concentric waves. The halo's sonar pings use a pool of ten that never recycles a ping that has just started, and they expand farther and fade slower.
-- **Suit:** a translucent frill of membrane fans out behind the neck; its spines light root to tip after each kick and it opens a little with the bass.
-- **Chamber (`biome.js`, `nexus.js`):** drifting void jellies (bells and tentacles that contract and flare on kicks), pod pillars whose egg pods light from the floor up on each kick, lure tendrils with glowing bulbs hanging from the vault, two scrolling holographic glyph columns, a nebula and a ringed gas giant beyond the vault, and living veins in the deck that pulse outward.
-
-Final stats: up to 116 draw calls, about 340k triangles (including the shadow pass), 2.0–2.2 ms per frame, zero renderer errors.
+- The first load meshes two sculpts (about two seconds); later loads use the IndexedDB cache, one entry per quality tier.
+- The lattice and the capillaries in the seams are procedural cell networks, not authored anatomy.

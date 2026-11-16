@@ -23,8 +23,13 @@ export const sdfStats = [];
 //   … build (every polygonize call checks the cache) …
 //   await sdfCache.close();          // stores any newly built meshes
 // Each entry is keyed by a fingerprint of the distance function's source, the options and the
-// field sampled at fixed points, so editing a shape rebuilds it automatically. Throwaway
-// profiles (snapshots) simply rebuild. Bump CACHE_VERSION when the mesher itself changes.
+// field sampled at fixed points, so editing a shape rebuilds it automatically. Colour, uv and
+// attribute callbacks are fingerprinted by their source only: when you change a constant they
+// capture, pass a new `key` option (any string) to polygonize to rebuild. Throwaway profiles
+// (snapshots) simply rebuild. Bump CACHE_VERSION when the mesher itself changes.
+// A mesh built with a different cell size is a different entry, and only the entries used by the
+// last build are kept: open the cache as `${scene}:${quality.name}` if each quality tier has its
+// own cell sizes (see cellSize), so switching tiers does not rebuild every time.
 const CACHE_VERSION = 1;
 const cacheState = { scope: null, entries: null, fresh: null };
 
@@ -76,7 +81,11 @@ function fingerprint(sdf, opts) {
   let h = 2166136261;
   const mix = (str) => { for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } };
   mix(sdf.toString());
-  mix(JSON.stringify({ min: opts.min, max: opts.max, cell: opts.cell, ao: opts.ao, project: opts.project }));
+  // (JSON drops unset fields, so calls that use none of the newer options keep their old keys)
+  mix(JSON.stringify({
+    min: opts.min, max: opts.max, cell: opts.cell, ao: opts.ao, project: opts.project,
+    relax: opts.relax || undefined, curvature: opts.curvature || undefined, thickness: opts.thickness || undefined, key: opts.key,
+  }));
   if (opts.color) mix(opts.color.toString());
   if (opts.uv) mix(opts.uv.toString());
   if (opts.attributes) for (const [k, f] of Object.entries(opts.attributes)) mix(k + f.toString());
@@ -172,7 +181,7 @@ export function chain(points, radii, segments = 10, k = 0) {
     minZ = Math.min(minZ, a.z - r, b.z - r); maxZ = Math.max(maxZ, a.z + r, b.z + r);
   }
   const n = parts.length;
-  return (x, y, z) => {
+  const field = (x, y, z) => {
     // Whole-chain box test: outside it, the box distance is a valid lower bound.
     const dx = Math.max(minX - x, 0, x - maxX), dy = Math.max(minY - y, 0, y - maxY), dz = Math.max(minZ - z, 0, z - maxZ);
     const box = Math.sqrt(dx * dx + dy * dy + dz * dz);
@@ -188,6 +197,22 @@ export function chain(points, radii, segments = 10, k = 0) {
     }
     return d === Infinity ? box : d;
   };
+  // Where along the curve a point lies: 0 at the first point … 1 at the last (the nearest point of
+  // the centre line). For attribute bakes: growth rings on a horn, a pulse travelling down a tendril.
+  //   attributes: { aDist: (x, y, z) => horn.along(Math.abs(x), y, z) * horn.curveLength }
+  field.along = (x, y, z) => {
+    let best = Infinity, at = 0;
+    for (let i = 0; i < n; i++) {
+      const a = pts[i], b = pts[i + 1];
+      const bx = b.x - a.x, by = b.y - a.y, bz = b.z - a.z, px = x - a.x, py = y - a.y, pz = z - a.z;
+      const t = clamp((px * bx + py * by + pz * bz) / (bx * bx + by * by + bz * bz || 1), 0, 1);
+      const ex = px - bx * t, ey = py - by * t, ez = pz - bz * t, d = ex * ex + ey * ey + ez * ez;
+      if (d < best) { best = d; at = (i + t) / n; }
+    }
+    return at;
+  };
+  field.curveLength = curve.getLength();   // world length of the centre line
+  return field;
 }
 
 export function roundBox(cx, cy, cz, bx, by, bz, r) {
@@ -195,6 +220,18 @@ export function roundBox(cx, cy, cz, bx, by, bz, r) {
     const qx = Math.abs(x - cx) - bx + r, qy = Math.abs(y - cy) - by + r, qz = Math.abs(z - cz) - bz + r;
     const mx = Math.max(qx, 0), my = Math.max(qy, 0), mz = Math.max(qz, 0);
     return Math.sqrt(mx * mx + my * my + mz * mz) + Math.min(Math.max(qx, qy, qz), 0) - r;
+  };
+}
+
+// Box with flat 45° chamfers of width c along its edges: armour plates, machined blocks. Pair it
+// with a small cell (a chamfer needs two or three cells to read) and creased normals.
+export function chamferBox(cx, cy, cz, bx, by, bz, c) {
+  const k = Math.SQRT1_2;
+  return (x, y, z) => {
+    const qx = Math.abs(x - cx) - bx, qy = Math.abs(y - cy) - by, qz = Math.abs(z - cz) - bz;
+    const mx = Math.max(qx, 0), my = Math.max(qy, 0), mz = Math.max(qz, 0);
+    const box = Math.sqrt(mx * mx + my * my + mz * mz) + Math.min(Math.max(qx, qy, qz), 0);
+    return Math.max(box, (qx + qy + c) * k, (qy + qz + c) * k, (qz + qx + c) * k);
   };
 }
 
@@ -289,6 +326,49 @@ export function segmentHit(sdf, x0, y0, z0, x1, y1, z1, steps = 96) {
   return null;
 }
 
+// Signed curvature of the surface at a point on it, -1..1: positive on convex ridges and edges
+// (where paint wears through), negative in creases and sockets (where dirt gathers). A feature
+// whose radius of curvature is `radius` or tighter saturates.
+export function curvature(sdf, x, y, z, radius = 0.06) {
+  // The field's Laplacian is twice the mean curvature; six samples around a point on the surface.
+  const sum = sdf(x + radius, y, z) + sdf(x - radius, y, z) + sdf(x, y + radius, z) + sdf(x, y - radius, z) + sdf(x, y, z + radius) + sdf(x, y, z - radius);
+  return clamp(sum / (2 * radius), -1, 1);
+}
+
+// How thin the solid is behind a surface point with outward normal n: 1 for a membrane, 0 where it
+// is thicker than about 2 × dist. For back-lit skin (fins, ears, wing membranes, nostrils).
+export function thinness(sdf, x, y, z, nx, ny, nz, dist = 0.25, steps = 5) {
+  let sum = 0;
+  for (let i = 1; i <= steps; i++) {
+    const s = (dist * i) / steps;
+    // Deep inside a thick body the field reads -s; near the far side it rises towards zero.
+    sum += clamp((s + sdf(x - nx * s, y - ny * s, z - nz * s)) / s, 0, 1);
+  }
+  return sum / steps;
+}
+
+// Soft visibility between two points, 0 (blocked) … 1 (clear): bake the shadow of a fixed light
+// into vertex colours or an attribute on tiers without shadow maps. Higher softness = harder edge.
+export function visibility(sdf, ax, ay, az, bx, by, bz, softness = 8, steps = 40) {
+  const dx = bx - ax, dy = by - ay, dz = bz - az, len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  if (len < 1e-6) return 1;
+  let res = 1, t = Math.min(0.02, len * 0.1);
+  for (let i = 0; i < steps && t < len; i++) {
+    const d = sdf(ax + (dx * t) / len, ay + (dy * t) / len, az + (dz * t) / len);
+    if (d < 1e-4) return 0;
+    res = Math.min(res, (softness * d) / t);
+    t += Math.max(d, len / (steps * 2));
+  }
+  return clamp(res, 0, 1);
+}
+
+// Cell size for a quality tier: polygonize(sdf, { cell: cellSize(0.022, ctx.quality) }).
+// Triangles grow with 1 / cell², so 'balanced' keeps about two thirds of the 'high' mesh and
+// 'battery' under half, while 'ultra' adds a quarter. Pass your own factors to override.
+export function cellSize(base, quality, factors = { ultra: 0.9, high: 1, balanced: 1.25, battery: 1.5 }) {
+  return base * (factors[quality && quality.name] ?? 1);
+}
+
 const CORNERS = [];
 for (let c = 0; c < 8; c++) CORNERS.push([c & 1, (c >> 1) & 1, (c >> 2) & 1]);
 const EDGES = [];
@@ -304,8 +384,17 @@ for (let a = 0; a < 8; a++) for (let b = a + 1; b < 8; b++) {
 //               is skipped in 4³ blocks, so most of the box is cheap)
 //   color(x, y, z, nx, ny, nz, out)  optional: write out.r/g/b to add a vertex color attribute
 //   ao          true or { steps, dist, strength, floor }: bake ambient occlusion into vertex colors
+//               give it `attribute: 'aAO'` to write the occlusion to that float attribute and
+//               leave the colours alone (core/skin.js `ao` applies it as real ambient occlusion)
 //   attributes  optional { name: (x, y, z, nx, ny, nz) => number } extra float attributes
 //   uv          optional (x, y, z) => [u, v] texture coordinates (e.g. a planar projection)
+//   project     gradient steps that snap each vertex onto the surface (default 1; 2–3 for fields that
+//               are not true distances, such as heavy smooth blends)
+//   relax       0..4 rounds of evening out the vertices along the surface before the final snap:
+//               removes the stair-step terracing surface nets leave on lips, lids and socket rims
+//   curvature   true or { attribute: 'aCurv', radius, gain }: bake signed curvature (see curvature())
+//   thickness   true or { attribute: 'aThin', dist, steps }: bake thinness, 1 = membrane (see thinness())
+//   key         any string: joins the cache key (bump it when a callback's captured constants change)
 export function polygonize(sdf, opts = {}) {
   if (!cacheState.scope) return buildMesh(sdf, opts);
   const key = fingerprint(sdf, { cell: 0.025, project: 1, ...opts });
@@ -323,7 +412,7 @@ export function polygonize(sdf, opts = {}) {
   return geo;
 }
 
-function buildMesh(sdf, { min, max, cell = 0.025, color = null, ao = false, attributes = null, uv = null, project = 1 } = {}) {
+function buildMesh(sdf, { min, max, cell = 0.025, color = null, ao = false, attributes = null, uv = null, project = 1, relax = 0, curvature: curv = null, thickness = null } = {}) {
   const tStart = performance.now();
   let tField = 0;
   const [x0, y0, z0] = min;
@@ -412,10 +501,10 @@ function buildMesh(sdf, { min, max, cell = 0.025, color = null, ao = false, attr
   const P = new Float32Array(pos);
   const N = new Float32Array(count * 3);
   const eps = cell * 0.3;
-  for (let vi = 0; vi < count; vi++) {
+  const snap = (vi, steps) => {
     let x = P[vi * 3], y = P[vi * 3 + 1], z = P[vi * 3 + 2];
     let gx = 0, gy = 0, gz = 0;
-    for (let it = 0; it <= project; it++) {
+    for (let it = 0; it <= steps; it++) {
       const a = sdf(x + eps, y - eps, z - eps), b = sdf(x - eps, y - eps, z + eps);
       const cc = sdf(x - eps, y + eps, z - eps), dd = sdf(x + eps, y + eps, z + eps);
       gx = a - b - cc + dd;
@@ -423,23 +512,50 @@ function buildMesh(sdf, { min, max, cell = 0.025, color = null, ao = false, attr
       gz = -a + b - cc + dd;
       const gl = Math.sqrt(gx * gx + gy * gy + gz * gz) || 1;
       gx /= gl; gy /= gl; gz /= gl;
-      if (it < project) {
+      if (it < steps) {
         const step = clamp(sdf(x, y, z), -cell * 0.6, cell * 0.6);
         x -= gx * step; y -= gy * step; z -= gz * step;
       }
     }
     P[vi * 3] = x; P[vi * 3 + 1] = y; P[vi * 3 + 2] = z;
     N[vi * 3] = gx; N[vi * 3 + 1] = gy; N[vi * 3 + 2] = gz;
+  };
+  for (let vi = 0; vi < count; vi++) snap(vi, project);
+  if (relax > 0) {
+    // Surface nets bunch their vertices along the grid planes, which shows as terraces on gentle
+    // slopes. Slide every vertex towards the middle of its neighbours, along the surface only, and
+    // snap it back on: the mesh keeps its shape and loses the stair pattern.
+    const sum = new Float32Array(count * 3), links = new Uint16Array(count);
+    for (let r = 0; r < relax; r++) {
+      sum.fill(0); links.fill(0);
+      for (let i = 0; i < index.length; i += 3) {
+        for (let e = 0; e < 3; e++) {
+          const a = index[i + e], b = index[i + ((e + 1) % 3)];
+          sum[a * 3] += P[b * 3]; sum[a * 3 + 1] += P[b * 3 + 1]; sum[a * 3 + 2] += P[b * 3 + 2]; links[a]++;
+        }
+      }
+      for (let vi = 0; vi < count; vi++) {
+        if (!links[vi]) continue;
+        const o = vi * 3, k = 1 / links[vi];
+        let dx = sum[o] * k - P[o], dy = sum[o + 1] * k - P[o + 1], dz = sum[o + 2] * k - P[o + 2];
+        const dn = dx * N[o] + dy * N[o + 1] + dz * N[o + 2];
+        dx -= dn * N[o]; dy -= dn * N[o + 1]; dz -= dn * N[o + 2];
+        P[o] += dx * 0.6; P[o + 1] += dy * 0.6; P[o + 2] += dz * 0.6;
+      }
+      for (let vi = 0; vi < count; vi++) snap(vi, Math.max(1, project));
+    }
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(P, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(N, 3));
   if (color || ao) {
-    // Vertex color = paint × baked ambient occlusion (creases, sockets and folds darken).
-    const C = new Float32Array(count * 3);
+    // Vertex color = paint × baked ambient occlusion (creases, sockets and folds darken), unless
+    // the occlusion goes to an attribute of its own.
+    const { steps = 4, dist = 0.14, strength = 1.1, floor = 0.22, attribute: aoName = null } = ao === true ? {} : ao || {};
+    const C = color || !aoName ? new Float32Array(count * 3) : null;
+    const O = aoName ? new Float32Array(count) : null;
     const out = { r: 1, g: 1, b: 1 };
-    const { steps = 4, dist = 0.14, strength = 1.1, floor = 0.22 } = ao === true ? {} : ao || {};
     let wsum = 0;
     for (let s = 1, w = 1; s <= steps; s++, w *= 0.62) wsum += (dist * s / steps) * w;
     for (let vi = 0; vi < count; vi++) {
@@ -456,9 +572,23 @@ function buildMesh(sdf, { min, max, cell = 0.025, color = null, ao = false, attr
         }
         occ = clamp(1 - strength * (o / wsum), floor, 1);
       }
-      C[vi * 3] = out.r * occ; C[vi * 3 + 1] = out.g * occ; C[vi * 3 + 2] = out.b * occ;
+      if (O) { O[vi] = occ; occ = 1; }
+      if (C) { C[vi * 3] = out.r * occ; C[vi * 3 + 1] = out.g * occ; C[vi * 3 + 2] = out.b * occ; }
     }
-    geo.setAttribute('color', new THREE.BufferAttribute(C, 3));
+    if (C) geo.setAttribute('color', new THREE.BufferAttribute(C, 3));
+    if (O) geo.setAttribute(aoName, new THREE.BufferAttribute(O, 1));
+  }
+  if (curv) {
+    const { attribute = 'aCurv', radius = 0.06, gain = 1 } = curv === true ? {} : curv;
+    const A = new Float32Array(count);
+    for (let vi = 0; vi < count; vi++) A[vi] = clamp(curvature(sdf, P[vi * 3], P[vi * 3 + 1], P[vi * 3 + 2], radius) * gain, -1, 1);
+    geo.setAttribute(attribute, new THREE.BufferAttribute(A, 1));
+  }
+  if (thickness) {
+    const { attribute = 'aThin', dist = 0.25, steps = 5 } = thickness === true ? {} : thickness;
+    const A = new Float32Array(count);
+    for (let vi = 0; vi < count; vi++) A[vi] = thinness(sdf, P[vi * 3], P[vi * 3 + 1], P[vi * 3 + 2], N[vi * 3], N[vi * 3 + 1], N[vi * 3 + 2], dist, steps);
+    geo.setAttribute(attribute, new THREE.BufferAttribute(A, 1));
   }
   if (uv) {
     const U = new Float32Array(count * 2);

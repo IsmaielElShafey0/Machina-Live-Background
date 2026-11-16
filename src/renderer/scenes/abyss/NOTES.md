@@ -1,13 +1,12 @@
 # Requests to manager
 
-- No shared code change is requested. The manager has fixed startup delta clamping and kick detection. Abyss retains harmless pose bounds; sonar rings and bubble bursts each consume `perf.beatHit` once, with no secondary kick detector.
-- Please visually review the final PNG set. Image viewing was prohibited during this finishing pass, so verification used the snapshot brightness maps, image statistics, renderer logs and geometry/material code only. Fine tooth-tip visibility, skin texture and the anatomical silhouette still need the manager's visual judgment.
+None that block the scene. Two limits of the shared core were worked around locally:
 
-# Resolved/shared observations
+- **Shadows from a scene light.** The Stage only gives shadows to its own key. The lantern is the key here, so `angler.js` owns a shadow-casting `SpotLight` on the bulb and the Stage's key has `castShadow: false`. The app's 30 Hz shadow refresh covers it. Coarse proxy meshes (colour and depth writes off) cast the shadows so the fine meshes are not drawn twice.
+- **Depth of field and thin bright lines.** Whatever does not write depth takes the far field's blur; the halo's inner ring smeared into a band. `ocean.js` switches `depthWrite` on for that ring. A fresh shockwave's soft trail is still wide (it is transparent), so `waveSoft` is low.
 
-- Early runs recorded an unstable shared startup nod; the shared delta clamp now addresses its cause. No shared files were edited for this scene.
-- The shared post shader emits X3577 (`isnan()` optimization) in the finishing renders. This is a warning, not a renderer exception or shader compile failure.
+# Known limits
 
-# Visual limitations
-
-- Sonar water distortion is a geometric ripple in the ping rings, not full-screen refractive scene sampling.
+- The first load meshes the fish, a few seconds on the high tier; later loads use the IndexedDB cache (one entry per quality tier).
+- The lining's lantern light (core `mouthMaterial`, `lit`) ignores the upper lip's shadow, so the tongue does not receive shadows either: both are lit as if the lantern shone straight in.
+- Viseme shaping is small by design (the jaw spreads 3.5% and narrows 5%): the mouth-corner webs and the lining's walls sit close together.

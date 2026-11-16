@@ -3,7 +3,9 @@
 // root (0) to the tips (1). The tips are cut from that one surface (pointed locks whose strands
 // gather into the point), so a piece is a single mass with no seams and no stacked blocks inside.
 // It is painted as hundreds of overlapping strands whose tone follows the lock volume, a root
-// shadow and an anime sheen band, softened on a scratch canvas; only the outer edge gets ink.
+// shadow and a faint baked sheen, softened on a scratch canvas; only the outer edge gets ink. The
+// bright sheen band is not baked: paintHair also writes where it sits along every strand into the
+// layer's aux map, and the art shader (material.js) slides it as the head nods.
 
 // Fixed character colours from the reference (palettes only tint the neon and the headphone LEDs).
 export const HAIR = { dark: '#1d1517', base: '#33262a', mid: '#4a3734', light: '#6d524b', shine: '#9c7d70', ink: '#160e10' };
@@ -19,7 +21,7 @@ const TONES = Array.from({ length: 96 }, (_, i) => {
 export const tone = (v) => TONES[Math.max(0, Math.min(95, Math.round(v * 95)))];
 
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-function rng(seed) { let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+export function rng(seed) { let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const hash = (n) => { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); };
 const noise = (x) => { const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f); return hash(i) * (1 - u) + hash(i + 1) * u; };
 
@@ -138,13 +140,21 @@ export class Sheet {
 }
 
 // A scratch canvas with the same mapping as `g`, composited back in one go (optionally blurred).
-function scratch(g) {
-  const c = document.createElement('canvas'); c.width = g.canvas.width; c.height = g.canvas.height;
-  const t = c.getContext('2d'); t.setTransform(g.getTransform()); t.lineJoin = 'round'; t.lineCap = 'round';
+// One canvas per size is reused, so a painting never holds more than one scratch at a time:
+// finish with composite() before asking for the next.
+const POOL = new Map();
+export function scratch(g) {
+  const key = `${g.canvas.width}x${g.canvas.height}`;
+  let t = POOL.get(key);
+  if (!t) { const c = document.createElement('canvas'); c.width = g.canvas.width; c.height = g.canvas.height; t = c.getContext('2d'); POOL.set(key, t); }
+  if (t.reset) t.reset(); else { t.setTransform(1, 0, 0, 1, 0, 0); t.globalAlpha = 1; t.globalCompositeOperation = 'source-over'; t.filter = 'none'; t.setLineDash([]); t.clearRect(0, 0, t.canvas.width, t.canvas.height); }
+  t.setTransform(g.getTransform()); t.lineJoin = 'round'; t.lineCap = 'round'; t.pxPerUnit = g.pxPerUnit;
   return t;
 }
-function composite(g, t, clip, blurPx) {
-  g.save(); g.clip(clip); g.setTransform(1, 0, 0, 1, 0, 0);
+export function releaseScratch() { POOL.clear(); }
+export function composite(g, t, clip, blurPx = 0, op = 'source-over', alpha = 1) {
+  g.save(); if (clip) g.clip(clip); g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalCompositeOperation = op; g.globalAlpha = alpha;
   if (blurPx > 0) g.filter = `blur(${blurPx.toFixed(2)}px)`;
   g.drawImage(t.canvas, 0, 0); g.restore();
 }
@@ -154,7 +164,8 @@ function composite(g, t, clip, blurPx) {
 // length, edgeInk: outline width (0 for none), crease: dark lines up from the notches between locks.
 export function paintHair(g, sheet, o = {}) {
   const { strands = 240, width = .011, sheenAt = .3, sheenAmp = .5, sheenWidth = .07, light = 0, ao = .14, aoDepth = .3, base = .44,
-    seed = 1, inkEdges = 'left,bottom,right', edgeInk = .0065, crease = .3, tipShade = .06, volume = .2, fibers = 1.6, soft = .9 } = o;
+    seed = 1, inkEdges = 'left,bottom,right', edgeInk = .0065, crease = .3, tipShade = .06, volume = .2, fibers = 1.6, soft = .9,
+    sheen2At = .6, sheen2Amp = 0, sheen2Width = .1 } = o;
   const rand = rng(seed * 9973), shape = sheet.outline(inkEdges), px = g.pxPerUnit || 1000, pt = [0, 0];
   const shade = (u, t, len, sheen) => {
     const { s } = sheet.lock(u);
@@ -163,13 +174,15 @@ export function paintHair(g, sheet, o = {}) {
     v -= tipShade * smooth(.7, 1, t / Math.max(1e-3, len));
     const tc = sheenAt + .03 * Math.sin(u * 41 + seed) + .025 * (noise(u * 23 + seed * 3) - .5);
     v += sheen * Math.exp(-(((t - tc) / sheenWidth) ** 2));
+    // Long pieces can carry a second, broader band further down the strands.
+    if (sheen2Amp > 0) v += sheen * sheen2Amp / Math.max(1e-3, sheenAmp) * Math.exp(-(((t - tc - sheen2At + sheenAt) / sheen2Width) ** 2));
     return v;
   };
   // Underlayer: the whole silhouette in a mid-dark tone, so nothing shows through between strands.
   g.fillStyle = tone(base - .12); g.fill(shape.path);
   // Body: wide overlapping strands, segment-shaded, then softened as one image.
   const body = scratch(g);
-  const N = strands, T = 36;
+  const N = strands, T = 64;
   for (let j = 0; j < N; j++) {
     const u = Math.min(1, Math.max(0, (j + .5 + (rand() - .5) * .8) / N)), len = sheet.len(u) * 1.02;
     const sheen = sheenAmp * (.5 + .5 * rand()), w = width * (.75 + .5 * rand());
@@ -194,21 +207,27 @@ export function paintHair(g, sheet, o = {}) {
     g.stroke();
   }
   // Sheen streaks: tapered light strokes along the strands across the highlight band.
-  if (sheenAmp > 0) {
-    for (let j = 0; j < N * .7; j++) {
-      const u = rand(), tc = sheenAt + .03 * Math.sin(u * 41 + seed) + .025 * (noise(u * 23 + seed * 3) - .5);
-      const half = sheenWidth * (.5 + rand()), a = Math.max(0, tc - half * (.6 + .5 * rand())), b = Math.min(sheet.len(u), tc + half);
-      if (b <= a) continue;
-      const strength = sheenAmp * (.4 + .6 * rand());
-      for (let k = 0; k < 10; k++) {
-        const ta = a + (b - a) * k / 10, tb = a + (b - a) * (k + 1) / 10, m = Math.sin(Math.PI * (k + .5) / 10);
-        const p0 = sheet.q(u, ta, [0, 0]), p1 = sheet.q(u, tb, pt);
-        g.globalAlpha = .55 * strength * m; g.lineWidth = .0045 * (.4 + .6 * m);
-        g.strokeStyle = tone(.93);
-        g.beginPath(); g.moveTo(p0[0], p0[1]); g.lineTo(p1[0], p1[1]); g.stroke();
-      }
+  const streak = (at, amp, wide) => {
+    const u = rand(), tc = at + .03 * Math.sin(u * 41 + seed) + .025 * (noise(u * 23 + seed * 3) - .5);
+    const half = wide * (.5 + rand()), a = Math.max(0, tc - half * (.6 + .5 * rand())), b = Math.min(sheet.len(u), tc + half);
+    if (b <= a) return;
+    const strength = amp * (.4 + .6 * rand());
+    // One tapered spindle per streak (stacked short strokes show as a ladder of beads).
+    const n = 14, L = [], R = [];
+    for (let k = 0; k <= n; k++) {
+      const tk = a + (b - a) * k / n, p = sheet.q(u, tk, [0, 0]), p2 = sheet.q(u, tk + .004, pt);
+      let tx = p2[0] - p[0], ty = p2[1] - p[1]; const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l;
+      const hw = .0027 * Math.sin(Math.PI * k / n) * (.6 + .5 * strength);
+      L.push([p[0] - ty * hw, p[1] + tx * hw]); R.push([p[0] + ty * hw, p[1] - tx * hw]);
     }
-  }
+    g.globalAlpha = .5 * strength; g.fillStyle = tone(.93);
+    g.beginPath(); g.moveTo(L[0][0], L[0][1]);
+    for (let k = 1; k <= n; k++) g.lineTo(L[k][0], L[k][1]);
+    for (let k = n; k >= 0; k--) g.lineTo(R[k][0], R[k][1]);
+    g.closePath(); g.fill();
+  };
+  if (sheenAmp > 0) for (let j = 0; j < N * .7; j++) streak(sheenAt, sheenAmp, sheenWidth);
+  if (sheen2Amp > 0) for (let j = 0; j < N * .6; j++) streak(sheen2At, sheen2Amp, sheen2Width);
   // Creases: soft dark lines running up from the notches, so the locks read without hard seams.
   if (crease > 0) {
     for (let i = 1; i < sheet.notches.length - 1; i++) {
@@ -223,6 +242,23 @@ export function paintHair(g, sheet, o = {}) {
   }
   g.restore(); g.globalAlpha = 1;
   if (edgeInk > 0) { g.strokeStyle = HAIR.ink; g.lineWidth = edgeInk; g.stroke(shape.ink); }
+  // Aux map (blue): how far each point lies along its strand from the sheen line, 0.5 on the line.
+  if (g.aux) {
+    const a = g.aux, Na = Math.max(24, Math.round(N / 3)), e0 = sheet.p(0, .3, [0, 0]), e1 = sheet.p(1, .3, [0, 0]);
+    a.save(); a.clip(shape.path);
+    a.lineWidth = Math.hypot(e1[0] - e0[0], e1[1] - e0[1]) / Na * 3.5;
+    for (let j = 0; j < Na; j++) {
+      const u = (j + .5) / Na, len = sheet.len(u) * 1.02, tc = sheenAt + .03 * Math.sin(u * 41 + seed) + .025 * (noise(u * 23 + seed * 3) - .5);
+      const prev = sheet.q(u, 0, [0, 0]);
+      for (let k = 1; k <= 28; k++) {
+        const t = len * k / 28, p = sheet.q(u, t, pt);
+        a.strokeStyle = `rgb(0,0,${Math.round(255 * Math.min(1, Math.max(0, .5 + t - len / 56 - tc)))})`;
+        a.beginPath(); a.moveTo(prev[0], prev[1]); a.lineTo(p[0], p[1]); a.stroke();
+        prev[0] = p[0]; prev[1] = p[1];
+      }
+    }
+    a.restore();
+  }
   return shape;
 }
 

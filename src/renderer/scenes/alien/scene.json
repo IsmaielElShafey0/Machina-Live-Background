@@ -1,13 +1,14 @@
 {
   "id": "alien",
   "name": "Xeno: Deep Signal",
-  "description": "VOX-9, a bioluminescent envoy singing through a living starship's deep-space resonance chamber.",
+  "description": "Xeno, a bioluminescent envoy singing in the living cathedral of a deep-space resonance chamber.",
   "author": "Machina",
-  "hud": { "title": "XENO", "tag": "// VOX-9", "vocal": "TRANSMITTING" },
+  "hud": { "title": "XENO", "tag": "// VOX-9", "vocal": "TRANSMITTING", "font": "sans" },
   "defaultPalette": "bioluminescent",
   "palettes": [
-    { "id": "bioluminescent", "name": "Bioluminescent", "primary": "#29f9d6", "secondary": "#ef439e", "accent": "#abeaff", "skin": "#437974", "shell": "#142c31" },
-    { "id": "ultraviolet", "name": "Ultraviolet", "primary": "#9870ff", "secondary": "#207dff", "accent": "#f4b5ff", "skin": "#64608c", "shell": "#211a35" },
-    { "id": "acid-bloom", "name": "Acid Bloom", "primary": "#b7fa47", "secondary": "#ffae29", "accent": "#f3ffb4", "skin": "#71815a", "shell": "#242c18" }
+    { "id": "bioluminescent", "name": "Bioluminescent", "primary": "#29f9d6", "secondary": "#ef439e", "accent": "#abeaff", "skin": "#a8cfc8", "shell": "#122a30", "shadow": "#062a30" },
+    { "id": "ultraviolet", "name": "Ultraviolet", "primary": "#9870ff", "secondary": "#ff7a59", "accent": "#f4c9ff", "skin": "#b9b0dc", "shell": "#1c1730", "shadow": "#150f33" },
+    { "id": "acid-bloom", "name": "Acid Bloom", "primary": "#b7fa47", "secondary": "#8b5cff", "accent": "#f3ffb4", "skin": "#c3cfa4", "shell": "#1b2414", "shadow": "#0f2410" },
+    { "id": "auric", "name": "Auric Indigo", "primary": "#5d6dff", "secondary": "#ffb648", "accent": "#ffe9c2", "skin": "#c9c0b4", "shell": "#17162e", "shadow": "#0d0f33" }
   ]
 }

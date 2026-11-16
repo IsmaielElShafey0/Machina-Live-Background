@@ -1,13 +1,20 @@
 {
   "id": "dragon",
   "name": "Draco: Ember Wyrm",
-  "description": "An ancient obsidian dragon sings through a molten throat, crowned by horns and a living runic spectrum above a volcanic night.",
+  "description": "An ancient obsidian dragon leans over its ledge and sings through a furnace throat, wings spread before a runic corona above a valley of lava.",
   "author": "Machina",
-  "hud": { "title": "DRACO", "tag": "// EMBER-01", "vocal": "ROARING" },
+  "hud": { "title": "DRACO", "tag": "// EMBER-01", "vocal": "ROARING", "font": "serif" },
   "defaultPalette": "inferno",
   "palettes": [
-    { "id": "inferno", "name": "Inferno", "primary": "#ff8e32", "secondary": "#da223d", "accent": "#ffe6a3", "armor": "#3b252b", "horn": "#bbaa88", "membrane": "#3b101e" },
-    { "id": "frost", "name": "Frost Wyrm", "primary": "#69dfff", "secondary": "#487de8", "accent": "#e2faff", "armor": "#2d4556", "horn": "#cedde1", "membrane": "#182e4a" },
-    { "id": "void", "name": "Void Drake", "primary": "#b973ff", "secondary": "#5fde63", "accent": "#d9f985", "armor": "#352743", "horn": "#b0b49c", "membrane": "#251737" }
+    { "id": "inferno", "name": "Inferno", "primary": "#ff8e32", "secondary": "#da223d", "accent": "#ffe6a3",
+      "armor": "#2e2c3a", "horn": "#c4b592", "membrane": "#3b101e", "back": "#ff5a1e", "eye": "#ffb030", "flesh": "#8a2a2a",
+      "rim": "#3fb6c8", "sky": "#1b5263", "key": "#ffe9cf", "lavaDeep": "#da223d", "shadows": "#0f2a33", "highlights": "#ffb060" },
+    { "id": "frost", "name": "Frost Wyrm", "primary": "#69dfff", "secondary": "#487de8", "accent": "#e2faff",
+      "armor": "#2b4560", "horn": "#cedde1", "membrane": "#16304e", "back": "#3fa8ff", "seam": "#3aaeff", "eye": "#8fe0ff", "flesh": "#6a5a9a",
+      "rim": "#b08cff", "sky": "#1a2f70", "key": "#eaf3ff", "lava": "#2aa6f0", "lavaDeep": "#1638c8", "lavaGain": 0.85, "fireGain": 0.6,
+      "shadows": "#0a1a3a", "highlights": "#c8ecff", "warmth": 0 },
+    { "id": "void", "name": "Void Drake", "primary": "#b973ff", "secondary": "#5fde63", "accent": "#d9f985",
+      "armor": "#2a2340", "horn": "#b0b49c", "membrane": "#251737", "back": "#8a4dff", "seam": "#5fde63", "eye": "#7dff7a", "flesh": "#5a2a6a",
+      "rim": "#5a78ff", "sky": "#3a1a66", "key": "#efe6ff", "lavaDeep": "#4a1fb0", "shadows": "#160c30", "highlights": "#d9b6ff" }
   ]
 }

@@ -2,86 +2,235 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'">
   <title>Machina Settings</title>
   <link rel="stylesheet" href="settings.css">
 </head>
 <body>
   <header class="titlebar">
-    <div class="brand"><img class="mark" src="../../assets/logo.svg" alt=""><span class="logo">MACHINA</span><span class="tag">live wallpaper</span></div>
+    <img class="mark" src="gear.svg" alt="" width="20" height="20">
+    <span class="wordmark">Machina</span>
   </header>
 
   <div class="shell">
-    <nav class="side" aria-label="Sections">
-      <a href="#scene" class="active">Scene</a>
-      <a href="#character">Character</a>
-      <a href="#display">Display</a>
-      <a href="#general">General</a>
+    <nav class="side" aria-label="Settings">
+      <ul class="nav" id="nav">
+        <li><a href="#library" data-view="library"><i data-icon="library"></i><span>Library</span></a></li>
+        <li><a href="#colors" data-view="colors"><i data-icon="colors"></i><span>Colors</span></a></li>
+        <li><a href="#look" data-view="look"><i data-icon="look"></i><span>Look</span></a></li>
+        <li><a href="#sound" data-view="sound"><i data-icon="sound"></i><span>Sound</span></a></li>
+        <li><a href="#playlist" data-view="playlist"><i data-icon="playlist"></i><span>Playlist</span></a></li>
+        <li><a href="#performance" data-view="performance"><i data-icon="performance"></i><span>Performance</span></a></li>
+        <li><a href="#system" data-view="system"><i data-icon="system"></i><span>System</span></a></li>
+        <li><a href="#about" data-view="about"><i data-icon="about"></i><span>About</span><b class="nav-dot" id="aboutDot" hidden></b></a></li>
+      </ul>
 
-      <div class="now">
-        <div class="now-label">Now showing</div>
-        <div class="now-name" id="nowName">…</div>
-        <div class="now-meta" id="nowMeta"></div>
-        <button id="pauseBtn" class="btn primary" type="button">Pause</button>
+      <div class="now" id="now">
+        <div class="spectrum mini" data-bars="12" aria-hidden="true"></div>
+        <div class="now-text">
+          <div class="now-name" id="nowName"></div>
+          <div class="now-state" id="nowState"><span class="dot"></span><span id="nowStateText"></span></div>
+        </div>
+        <button class="icon-btn" id="pauseBtn" type="button"></button>
       </div>
     </nav>
 
     <main id="main">
-      <section id="scene">
-        <h2>Scene</h2>
-        <p class="lede">Each scene is a whole world with its own singer. Your pick shows on the desktop right away. Add your own too: videos, pictures, web wallpapers, singing portraits and Machina packages. You can also drop them on this window.</p>
-        <div class="cards" id="cards"></div>
-        <h3>Colors</h3>
-        <div class="palettes" id="palettes"></div>
-        <div id="wallpaperOptions" hidden>
-          <h3>Wallpaper</h3>
-          <div class="rows" id="optionRows"></div>
-        </div>
-      </section>
+      <!-- Library: every wallpaper on the left, the one on the desktop on the right. -->
+      <section class="view wide" id="library" aria-labelledby="h-library" hidden>
+        <div class="lib">
+          <div class="lib-main">
+            <header class="view-head">
+              <h1 id="h-library">Library</h1>
+              <div class="search">
+                <i data-icon="search"></i>
+                <input id="search" type="search" placeholder="Search" aria-label="Search wallpapers" autocomplete="off" spellcheck="false">
+                <kbd>Ctrl F</kbd>
+              </div>
+              <div class="select">
+                <select id="sort" aria-label="Sort wallpapers">
+                  <option value="default">Built-in first</option>
+                  <option value="name">By name</option>
+                  <option value="favorites">Favorites first</option>
+                </select>
+                <i data-icon="chevron"></i>
+              </div>
+            </header>
+            <div class="pills" id="filters" role="radiogroup" aria-label="Show"></div>
+            <div class="notice" id="libNotice" hidden></div>
+            <div class="cards" id="cards" role="radiogroup" aria-label="Wallpapers"></div>
+            <div class="empty" id="libEmpty" hidden></div>
+          </div>
 
-      <section id="character">
-        <h2>Character</h2>
-        <div class="rows" data-group="character"></div>
-      </section>
-
-      <section id="display">
-        <h2>Display</h2>
-        <div class="rows" data-group="display"></div>
-      </section>
-
-      <section id="general">
-        <h2>General</h2>
-        <div class="rows" data-group="general"></div>
-        <div class="actions">
-          <button class="btn" type="button" data-action="reload">Reload wallpaper</button>
-          <button class="btn" type="button" data-action="rescan">Rescan scenes</button>
-          <button class="btn" type="button" data-action="folder">Open settings folder</button>
-          <button class="btn" type="button" data-action="library">Open wallpaper library</button>
-          <button class="btn danger" type="button" data-action="quit">Quit Machina</button>
-        </div>
-        <h3>For creators</h3>
-        <div class="rows">
-          <div class="row">
-            <div class="text">
-              <div class="label">Work on a wallpaper</div>
-              <div class="hint">Link a folder with a scene.json and Machina shows it live, reloading whenever you save a file. The guide explains every format.</div>
+          <aside class="inspector" id="inspector" aria-label="On your desktop">
+            <div class="preview" id="insPreview">
+              <img id="insThumb" alt="" draggable="false">
+              <div class="preview-fallback" id="insFallback" hidden></div>
+              <div class="spectrum overlay" data-bars="24" aria-hidden="true"></div>
+              <div class="preview-paused" id="insPaused" hidden>
+                <i data-icon="pause"></i>
+                <span id="insPausedText"></span>
+                <button class="btn small" id="insResume" type="button">Resume</button>
+              </div>
             </div>
-            <button class="btn" type="button" id="liveBtn">Choose folder…</button>
-            <button class="btn" type="button" data-action="guide">Creator guide</button>
+            <div class="ins-body">
+              <div class="ins-title">
+                <h2 id="insName"></h2>
+                <button class="icon-btn star" id="insStar" type="button" aria-pressed="false"><i data-icon="star"></i></button>
+              </div>
+              <p class="ins-meta" id="insMeta"></p>
+              <p class="ins-desc selectable" id="insDesc"></p>
+              <div class="callout" id="insNotice" hidden></div>
+              <div class="ins-section" id="insColorsWrap">
+                <h3 id="h-ins-colors">Colors</h3>
+                <div class="chips" id="insColors" role="radiogroup" aria-labelledby="h-ins-colors"></div>
+              </div>
+              <div class="ins-section" id="insOptionsWrap" hidden>
+                <h3>Options</h3>
+                <div class="opts" id="insOptions"></div>
+              </div>
+              <div class="transport" role="group" aria-label="Change wallpaper">
+                <button class="btn icon-only" type="button" data-action="previous" aria-label="Previous wallpaper" title="Previous wallpaper"><i data-icon="prev"></i></button>
+                <button class="btn icon-only" type="button" id="insPause"></button>
+                <button class="btn icon-only" type="button" data-action="random" aria-label="Random wallpaper" title="Random wallpaper"><i data-icon="shuffle"></i></button>
+                <button class="btn icon-only" type="button" data-action="next" aria-label="Next wallpaper" title="Next wallpaper"><i data-icon="next"></i></button>
+              </div>
+              <button class="ins-playlist" id="insPlaylist" type="button" data-goto="playlist">
+                <i data-icon="playlist"></i><span id="insPlaylistText"></span><i data-icon="chevron-right"></i>
+              </button>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- Colors of the wallpaper on the desktop, custom ones included. -->
+      <section class="view" id="colors" aria-labelledby="h-colors" hidden>
+        <header class="view-head stack">
+          <h1 id="h-colors">Colors</h1>
+          <p class="lede" id="colorsLede"></p>
+        </header>
+        <div class="tiles" id="colorTiles" role="radiogroup" aria-labelledby="h-colors"></div>
+        <div class="empty" id="colorsEmpty" hidden></div>
+      </section>
+
+      <section class="view" id="look" aria-labelledby="h-look" hidden>
+        <header class="view-head stack">
+          <h1 id="h-look">Look</h1>
+          <p class="lede">Every change shows on your desktop while you make it.</p>
+        </header>
+        <div class="groups" data-groups="look"></div>
+      </section>
+
+      <section class="view" id="sound" aria-labelledby="h-sound" hidden>
+        <header class="view-head stack">
+          <h1 id="h-sound">Sound</h1>
+          <p class="lede">The character sings along with whatever your PC plays.</p>
+        </header>
+        <div class="meter" id="meter">
+          <div class="meter-head">
+            <p class="hears" data-hears><span class="dot"></span><span class="hears-text"></span></p>
+            <button class="btn small" id="meterRetry" type="button" data-action="reload" hidden>Try again</button>
+          </div>
+          <div class="meter-body">
+            <div class="spectrum big" data-bars="24" aria-hidden="true"></div>
+            <div class="levels">
+              <div class="level" data-level="level"><span>Level</span><div class="level-bar"><i></i></div><output>0</output></div>
+              <div class="level" data-level="voice"><span>Voice</span><div class="level-bar"><i></i></div><output>0</output></div>
+              <div class="level" data-level="bass"><span>Bass</span><div class="level-bar"><i></i></div><output>0</output></div>
+            </div>
+          </div>
+          <p class="meter-source" id="meterSource"></p>
+        </div>
+        <div class="groups" data-groups="sound"></div>
+      </section>
+
+      <section class="view" id="playlist" aria-labelledby="h-playlist" hidden>
+        <header class="view-head stack">
+          <h1 id="h-playlist">Playlist</h1>
+          <p class="lede">Let Machina change the wallpaper for you.</p>
+        </header>
+        <div class="groups" data-groups="playlist"></div>
+        <div class="group">
+          <div class="group-head"><h2 class="group-title">Favorites</h2><span class="group-note" id="favCount"></span></div>
+          <div class="rows" id="favList"></div>
+        </div>
+      </section>
+
+      <section class="view" id="performance" aria-labelledby="h-performance" hidden>
+        <header class="view-head stack">
+          <h1 id="h-performance">Performance</h1>
+          <p class="lede">How much of your PC the wallpaper may use.</p>
+        </header>
+        <div class="perf" id="perf">
+          <div class="stat"><output id="perfFps">0</output><span>frames per second</span></div>
+          <div class="stat"><output id="perfMs">0</output><span>ms of work per frame</span></div>
+          <svg class="spark" id="perfSpark" viewBox="0 0 240 48" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg>
+          <p class="perf-note" id="perfNote"></p>
+        </div>
+        <div class="groups" data-groups="performance"></div>
+      </section>
+
+      <section class="view" id="system" aria-labelledby="h-system" hidden>
+        <header class="view-head stack">
+          <h1 id="h-system">System</h1>
+        </header>
+        <div class="groups" data-groups="system"></div>
+        <div class="quit-row">
+          <p>Quitting stops the wallpaper and takes it off your desktop until you start Machina again.</p>
+          <button class="btn quiet-danger" type="button" data-action="quit"><i data-icon="power"></i><span>Quit Machina</span></button>
+        </div>
+      </section>
+
+      <section class="view" id="about" aria-labelledby="h-about" hidden>
+        <div class="about-hero">
+          <img class="about-logo" src="../../assets/logo.svg" alt="Machina logo">
+          <div class="about-id">
+            <h1 id="h-about">Machina</h1>
+            <p class="selectable">Version <span id="aboutVersion"></span></p>
           </div>
         </div>
-        <p class="foot" id="foot"></p>
+        <div class="about-offline">
+          <i data-icon="offline"></i>
+          <div>
+            <h2>Offline by design</h2>
+            <p>Machina never connects to the internet. There is no account, nothing updates in the background and nothing is collected. What it hears stays on this PC.</p>
+          </div>
+        </div>
+        <div class="group">
+          <div class="group-head"><h2 class="group-title">What's new</h2></div>
+          <div class="changelog" id="changelog"></div>
+        </div>
+        <div class="group">
+          <div class="group-head"><h2 class="group-title">Licenses</h2></div>
+          <div class="rows">
+            <div class="row">
+              <div class="row-text">
+                <div class="row-label">Open-source software</div>
+                <div class="row-hint">Machina is built with Electron, three.js and koffi. Their licenses ship with the app.</div>
+              </div>
+              <div class="row-ctl"><button class="btn" type="button" id="licensesBtn" aria-expanded="false" aria-controls="licenses">Show licenses</button></div>
+            </div>
+            <pre class="licenses selectable" id="licenses" tabindex="0" hidden></pre>
+          </div>
+        </div>
       </section>
     </main>
   </div>
 
   <div class="menu" id="menu" role="menu" hidden></div>
-  <div class="drop" id="drop" hidden><div>Drop to add to Machina</div></div>
-  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <div class="popover" id="popover" role="dialog" aria-modal="false" hidden></div>
+  <div class="drop" id="drop" hidden>
+    <div class="drop-card">
+      <i data-icon="import"></i>
+      <strong>Drop to add to Machina</strong>
+      <span>Videos, pictures, wallpaper folders and .machina packages</span>
+    </div>
+  </div>
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 
-  <dialog class="modal" id="portraitDialog">
+  <dialog class="modal" id="portraitDialog" aria-labelledby="portraitTitle">
     <form method="dialog" id="portraitForm">
-      <h2>Make a singing portrait</h2>
+      <h2 id="portraitTitle">Make a singing portrait</h2>
       <p class="lede">Pick pictures of your character, all the same size with a transparent background. Machina opens and closes the mouth with the voice, blinks, and moves it to the music.</p>
       <label class="field"><span>Name</span><input id="portraitName" type="text" maxlength="60" placeholder="My singer"></label>
       <div class="files" id="portraitFiles"></div>
@@ -92,6 +241,49 @@
     </form>
   </dialog>
 
+  <dialog class="modal welcome" id="welcome" aria-labelledby="welcomeTitle">
+    <div class="welcome-art" aria-hidden="true">
+      <div class="art art-desktop" data-step="0">
+        <img id="welcomeThumb" alt="" draggable="false">
+        <div class="art-icons"><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="art-taskbar"><i></i><i></i><i></i><span></span></div>
+      </div>
+      <div class="art art-meter" data-step="1" hidden>
+        <div class="spectrum big" data-bars="24"></div>
+      </div>
+      <div class="art art-tray" data-step="2" hidden>
+        <div class="art-traybar"><i class="t"></i><i class="t"></i><img src="gear.svg" alt=""><i class="t"></i><span class="art-clock" id="welcomeClock"></span></div>
+      </div>
+    </div>
+    <div class="welcome-body">
+      <div class="welcome-step" data-step="0">
+        <h2 id="welcomeTitle">Machina lives behind your icons</h2>
+        <p>It is your wallpaper now. Your desktop icons and windows sit on top of it, as they always did.</p>
+      </div>
+      <div class="welcome-step" data-step="1" hidden>
+        <h2>Play something</h2>
+        <p>Start a song or a video. The character sings along with whatever your PC plays.</p>
+        <p class="hears" data-hears><span class="dot"></span><span class="hears-text"></span></p>
+      </div>
+      <div class="welcome-step" data-step="2" hidden>
+        <h2>Pick a world</h2>
+        <p>Choose a wallpaper and its colors in the Library. When you close this window, Machina stays in the tray next to the clock.</p>
+        <div class="welcome-startup">
+          <span id="welcomeStartupLabel">Start Machina with Windows</span>
+          <span id="welcomeStartup"></span>
+        </div>
+      </div>
+    </div>
+    <footer class="welcome-foot">
+      <div class="welcome-dots" id="welcomeDots" aria-hidden="true"><i></i><i></i><i></i></div>
+      <button class="btn ghost" type="button" id="welcomeSkip">Skip</button>
+      <button class="btn" type="button" id="welcomeBack" hidden>Back</button>
+      <button class="btn primary" type="button" id="welcomeNext">Next</button>
+    </footer>
+  </dialog>
+
+  <script src="icons.js"></script>
+  <script src="ui.js"></script>
   <script src="settings.js"></script>
 </body>
 </html>

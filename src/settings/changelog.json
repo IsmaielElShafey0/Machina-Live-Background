@@ -1,0 +1,37 @@
+{
+  "releases": [
+    {
+      "version": "1.3.0",
+      "title": "Every world rebuilt, a new settings window, and a lot more to tune",
+      "items": [
+        "All seven worlds are rebuilt: new character models and materials, new lighting, deeper scenery, and each world has its own color grade.",
+        "A new picture pipeline: glow that keeps its color, depth of field behind the singer, light rays, and a camera that drifts and leans with your mouse.",
+        "The singers act more: eyes dart and blink naturally, they breathe between phrases, and the lights answer snares, hats, builds and drops as well as kicks.",
+        "The settings window is rebuilt. The Library has search, filters and favorites, and the wallpaper on your desktop stays in view with its colors and options.",
+        "Custom colors. Make up to 12 color sets for each scene and watch them on the desktop while you pick.",
+        "Look controls that apply as you drag: beat flash strength, brightness, glow, film grain, scanlines, color fringing, vignette and camera motion.",
+        "Four styles for the readout on the wallpaper: Full, Minimal, Clock or Off. It can name the song that is playing.",
+        "A live meter in Sound shows what Machina hears, and Performance shows the frame rate as it runs.",
+        "Playlist. Change wallpaper on a timer or each time Machina starts, shuffled or in order, from every wallpaper or only your favorites.",
+        "Next, Previous and Random in the tray menu, and shortcuts you choose that work anywhere in Windows.",
+        "New rules for when a fullscreen app covers the desktop (pause, slow to 10 fps, keep running) and for running on battery.",
+        "Clicks on the desktop send ripples through the wallpaper. You can switch that off in Look.",
+        "Save a picture of the wallpaper to Pictures\\Machina.",
+        "Export, import and reset your settings.",
+        "Machina looks after itself. A wallpaper that keeps crashing is set aside for the session, and the audio helper restarts if it stops.",
+        "Copy diagnostics makes a report for support, with your account name taken out.",
+        "The creator guide opens in your web browser."
+      ]
+    },
+    {
+      "version": "1.2.0",
+      "title": "Add your own wallpapers",
+      "items": [
+        "Add videos, pictures, web wallpapers, singing portraits and Machina packages.",
+        "Drop files on the settings window to add them.",
+        "Each added wallpaper has its own options: how much of Machina's light show plays over it, and how it fits the screen.",
+        "Wallpaper Engine and Lively web wallpapers keep their own settings."
+      ]
+    }
+  ]
+}

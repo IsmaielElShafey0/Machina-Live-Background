@@ -1,13 +1,13 @@
 {
   "id": "calavera",
   "name": "Calavera: La Voz",
-  "description": "A porcelain sugar-skull serenade, crowned in cempasúchil beneath papel picado and a radiant musical retablo.",
+  "description": "A glazed sugar-skull singer in a velvet charro jacket serenades a candle-lit courtyard under the moon, crowned in cempasúchil before a punched-tin sunburst.",
   "author": "Machina",
-  "hud": { "title": "CALAVERA", "tag": "// LA VOZ", "vocal": "CANTANDO" },
+  "hud": { "title": "CALAVERA", "tag": "// LA VOZ", "vocal": "CANTANDO", "font": "serif" },
   "defaultPalette": "marigold",
   "palettes": [
-    { "id": "marigold", "name": "Marigold", "primary": "#ff981f", "secondary": "#f02b94", "accent": "#26d9c5", "cloth": "#180d23" },
-    { "id": "neon-muerto", "name": "Neon Muerto", "primary": "#ff399c", "secondary": "#20d9fa", "accent": "#9b69ed", "cloth": "#100f25" },
-    { "id": "noche-violeta", "name": "Noche Violeta", "primary": "#a87bed", "secondary": "#ffc95c", "accent": "#24c4af", "cloth": "#1b102e" }
+    { "id": "marigold", "name": "Marigold", "primary": "#ff981f", "secondary": "#f02b94", "accent": "#26d9c5", "cloth": "#180d23", "shadows": "#182848", "highlights": "#ffcf9a" },
+    { "id": "neon-muerto", "name": "Neon Muerto", "primary": "#ff399c", "secondary": "#20d9fa", "accent": "#9b69ed", "cloth": "#100f25", "shadows": "#1b1d52", "highlights": "#ffc6de" },
+    { "id": "noche-violeta", "name": "Noche Violeta", "primary": "#a87bed", "secondary": "#ffc95c", "accent": "#24c4af", "cloth": "#1b102e", "shadows": "#22194e", "highlights": "#ffd9a0" }
   ]
 }

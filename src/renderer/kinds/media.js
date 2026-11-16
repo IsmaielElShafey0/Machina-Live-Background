@@ -63,7 +63,9 @@ export async function createScene(ctx) {
   };
 
   return {
-    camera: { fov },
+    // The picture fills the view exactly and has its own pulse and drift (below): a camera that
+    // moves would show its edges.
+    camera: { fov, life: false },
     frame(camera, aspect) {
       fov = camera.fov;
       camera.position.set(0, 0, 10);

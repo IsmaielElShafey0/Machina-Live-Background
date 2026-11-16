@@ -1,13 +1,13 @@
 {
   "id": "abyss",
   "name": "Abyss: The Lure",
-  "description": "A majestic hadal leviathan sings beneath a living lantern, its constellations answering sonar in the dark.",
+  "description": "A hadal anglerfish sings beneath its living lantern, the only warm light in a trench of cold bioluminescence.",
   "author": "Machina",
-  "hud": { "title": "ABYSS", "tag": "// LURE", "vocal": "CALLING" },
+  "hud": { "title": "ABYSS", "tag": "// LURE", "vocal": "CALLING", "font": "sans" },
   "defaultPalette": "hadal",
   "palettes": [
-    { "id": "hadal", "name": "Hadal Teal", "primary": "#35e8da", "secondary": "#268edb", "accent": "#ffd68a", "skin": "#102e34", "lip": "#285659" },
-    { "id": "violet", "name": "Violet Trench", "primary": "#bd83ff", "secondary": "#f35fbf", "accent": "#8aeeff", "skin": "#251936", "lip": "#51365b" },
-    { "id": "toxic", "name": "Toxic Bloom", "primary": "#c7f36b", "secondary": "#38c89f", "accent": "#ffb452", "skin": "#202f1d", "lip": "#475a30" }
+    { "id": "hadal", "name": "Hadal Teal", "primary": "#35e8da", "secondary": "#268edb", "accent": "#ffd68a", "skin": "#17282d", "lip": "#33504f" },
+    { "id": "violet", "name": "Violet Trench", "primary": "#bd83ff", "secondary": "#f35fbf", "accent": "#8aeeff", "skin": "#221b30", "lip": "#4b3856" },
+    { "id": "toxic", "name": "Toxic Bloom", "primary": "#c7f36b", "secondary": "#38c89f", "accent": "#ffb452", "skin": "#1e281d", "lip": "#465435" }
   ]
 }

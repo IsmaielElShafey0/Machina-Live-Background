@@ -1,8 +1,8 @@
 // Host for a web wallpaper someone added (scene.json type "web", page in `entry`). The page runs in a
 // sandboxed frame on its own machina-web://<id> origin and stays offline (src/main/protocol.js). It hears
 // the music the way Wallpaper Engine and Lively web wallpapers expect (web-bridge.js), gets the mouse
-// position and its settings, and is paused while the desktop is covered. Machina draws nothing over it
-// but the HUD.
+// position, clicks on the desktop and its settings, and is paused while the desktop is covered. Machina
+// draws nothing over it but the HUD.
 
 const BINS = 64; // per channel, like Wallpaper Engine's audio listener
 const RATE = 30; // audio updates per second
@@ -26,7 +26,7 @@ export function createScene(ctx) {
   frame.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;border:0;background:#000;pointer-events:none';
   document.body.prepend(frame);
 
-  let ready = false;
+  let ready = false, running = true;
   const send = (msg) => {
     if (ready && frame.contentWindow) frame.contentWindow.postMessage({ machina: 1, ...msg }, '*');
   };
@@ -40,10 +40,12 @@ export function createScene(ctx) {
     sendProperties();
     // Some pages only set up their listeners once everything has loaded.
     setTimeout(sendProperties, 700);
+    // A page that finished loading while the wallpaper was already stopped hears about it now.
+    if (!running) send({ type: 'paused', paused: true });
   });
 
   const bins = new Array(BINS * 2).fill(0);
-  let acc = 0, cursor = '';
+  let acc = 0, cursor = '', clicked = -1;
   return {
     camera: { fov: 30 },
     draw: false,
@@ -54,7 +56,13 @@ export function createScene(ctx) {
       sendProperties();
     },
     setRunning(on) {
+      // Hidden and moved off the screen. Chromium stops running the animation frames of a
+      // cross-origin frame in either state, so a page that ignores setPaused stops rendering as
+      // well. The frame keeps its size the whole time (display: none would not, for a page that
+      // loads while the wallpaper is paused), so the page sees no resize and resumes as it was.
+      running = on;
       frame.style.visibility = on ? 'visible' : 'hidden';
+      frame.style.transform = on ? 'none' : 'translateX(-200vw)';
       send({ type: 'paused', paused: !on });
     },
     update(dt, t, audio, perf, input) {
@@ -77,6 +85,11 @@ export function createScene(ctx) {
           cursor = key;
           send({ type: 'cursor', x, y });
         }
+      }
+      // A click on the desktop (input.click.t is the scene time of the latest, -1 before the first).
+      if (input && input.click && input.click.t !== clicked) {
+        clicked = input.click.t;
+        if (clicked >= 0) send({ type: 'click', x: Math.round(((input.click.x + 1) / 2) * innerWidth), y: Math.round(((input.click.y + 1) / 2) * innerHeight) });
       }
     },
   };

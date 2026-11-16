@@ -1,12 +1,13 @@
 {
   "id": "anime",
   "name": "Aiko: Neon Idol",
-  "description": "An original virtual idol in an oversized denim jacket and headphones sings on a glass-railed rooftop above a neon city and river; the whole skyline, the rail neon and her headphone LEDs flash with the beat.",
+  "description": "An original virtual idol in an oversized denim jacket and headphones sings on a glass-railed rooftop above a moonlit neon city and river; the skyline, the speakers, the rail neon, her jacket piping and her headphone LEDs flash with the beat.",
   "author": "Machina",
   "hud": {
     "title": "AIKO",
     "tag": "// NEON IDOL",
-    "vocal": "SINGING"
+    "vocal": "SINGING",
+    "font": "sans"
   },
   "defaultPalette": "sakura",
   "palettes": [
