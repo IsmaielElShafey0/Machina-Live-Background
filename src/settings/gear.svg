@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="103.8 -475 368 368">
+<!-- The gear of assets/logo.svg alone, for sizes where the loops cannot be read (the geometry
+     scripts/make-icon.js uses for small icons): all eight teeth and the spoke into the hub. -->
+<defs><clipPath id="rim"><circle cx="287.8" cy="-291" r="120"/></clipPath></defs>
+<g fill="none" stroke="#fff" stroke-width="40" stroke-linecap="round" stroke-linejoin="round">
+<circle cx="287.8" cy="-291" r="120"/>
+<path clip-path="url(#rim)" d="M586.4,-250.1A112,112 0 0 0 395.2,-329.3L379.8,-313.9A92,92 0 0 1 287.8,-291"/>
+</g>
+<g fill="#fff"><rect x="407.8" y="-320" width="56" height="58" rx="7" transform="rotate(-20.8 287.8 -291)"/><rect x="407.8" y="-320" width="56" height="58" rx="7" transform="rotate(24.2 287.8 -291)"/><rect x="407.8" y="-320" width="56" height="58" rx="7" transform="rotate(69.2 287.8 -291)"/><rect x="407.8" y="-320" width="56" height="58" rx="7" transform="rotate(114.2 287.8 -291)"/><rect x="407.8" y="-320" width="56" height="58" rx="7" transform="rotate(159.2 287.8 -291)"/><rect x="407.8" y="-320" width="56" height="58" rx="7" transform="rotate(204.2 287.8 -291)"/><rect x="407.8" y="-320" width="56" height="58" rx="7" transform="rotate(249.2 287.8 -291)"/><rect x="407.8" y="-320" width="56" height="58" rx="7" transform="rotate(294.2 287.8 -291)"/><circle cx="287.8" cy="-291" r="44"/></g>
+</svg>

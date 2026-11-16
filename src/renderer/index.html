@@ -6,29 +6,42 @@
   <title>Machina</title>
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #000; cursor: none; user-select: none; }
-    canvas { display: block; width: 100vw; height: 100vh; }
-    #hud {
-      --hud-a: #00eaff;
-      --hud-b: #ff1f6d;
+    body > canvas { display: block; width: 100vw; height: 100vh; }
+
+    /* The cover over everything while a scene builds and while the page reloads for the next one
+       (main.js, "transitions"): black, the last frame of the scene before as a blurred poster when
+       there is one, and the logo mark, which only shows up when the build takes a moment. */
+    #fade {
       position: fixed;
-      right: 44px;
-      bottom: 92px;
-      font: 11px/1.55 "Cascadia Mono", "Consolas", monospace;
-      letter-spacing: 0.12em;
-      color: var(--hud-a);
-      opacity: 0.78;
-      text-shadow: 0 0 6px var(--hud-a);
-      white-space: pre;
+      inset: 0;
+      z-index: 10;
+      overflow: hidden;
+      background: #000;
       pointer-events: none;
-      border-right: 2px solid var(--hud-a);
-      padding: 4px 12px 4px 0;
-      text-align: right;
     }
-    #hud .t { font-size: 13px; font-weight: 700; color: #fff; text-shadow: 0 0 8px var(--hud-a); }
-    #hud .t span, #hud b { color: var(--hud-b); text-shadow: 0 0 6px var(--hud-b); font-weight: 400; }
-    #hud .dim { opacity: 0.55; }
-    #fade { position: fixed; inset: 0; background: #000; pointer-events: none; transition: opacity 1.6s ease; }
+    #fade.clear { opacity: 0; visibility: hidden; transition: opacity 0.8s ease, visibility 0s linear 0.8s; }
+    #fade.leave { opacity: 1; visibility: visible; transition: opacity 0.35s ease; }
+    #fade .poster {
+      position: absolute;
+      inset: -8%; /* the blur pulls the edges in: bleed past them */
+      background: #000 center / cover no-repeat;
+      filter: blur(3.2vmin) brightness(0.45);
+    }
+    #fade .mark {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: clamp(72px, 9vmin, 160px);
+      translate: -50% -50%;
+      opacity: 0;
+      animation: mark-in 0.6s ease 0.3s forwards, mark-pulse 2.2s ease-in-out 0.9s infinite;
+    }
+    @keyframes mark-in { to { opacity: 0.9; } }
+    @keyframes mark-pulse { 0%, 100% { opacity: 0.9; } 50% { opacity: 0.42; } }
+    /* Review snapshots and gallery thumbnails: a plain cover, gone with the first frame. */
+    html.snapshot #fade > * { display: none; }
   </style>
+  <link rel="stylesheet" href="./hud.css">
   <script type="importmap">
     {
       "imports": {
@@ -40,7 +53,24 @@
 </head>
 <body>
   <div id="hud"></div>
-  <div id="fade"></div>
+  <div id="fade"><div class="poster"></div><img class="mark" src="../../assets/logo.svg" alt=""></div>
+  <script>
+    // Before the scene code loads: the page that reloaded for this one left its last frame behind
+    // (sessionStorage); it goes under the logo, so a scene change cross-fades instead of cutting.
+    (() => {
+      if (window.machina && window.machina.snapshot) {
+        document.documentElement.classList.add('snapshot');
+        return;
+      }
+      try {
+        const poster = sessionStorage.getItem('machina.poster');
+        sessionStorage.removeItem('machina.poster');
+        if (poster && poster.startsWith('data:image/')) document.querySelector('#fade .poster').style.backgroundImage = `url("${poster}")`;
+      } catch {
+        // no session storage: the logo on black
+      }
+    })();
+  </script>
   <script type="module" src="./main.js"></script>
 </body>
 </html>

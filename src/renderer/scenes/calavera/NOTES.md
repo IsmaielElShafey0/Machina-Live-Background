@@ -1,14 +1,15 @@
-# Requests to manager
+# Notes
 
-No outstanding shared-code change requests.
+## Requests to manager
 
-The manager has resolved both earlier requests: frame delta is clamped to 0..0.1 seconds and shared `perf.beatHit` follows `audio.beatCount`. The local bounded-time fallback and count checks remain defensive. Each effect uses one combined OR condition, so the shared fix does not produce a second burst for the same kick; waves also have a 0.20-second gate. No fallback-recovery message appeared in the finishing captures.
+None are blocking. Three things in the shared core were worked around locally:
 
-The snapshot log still contains the shared ANGLE X3577 warning about an unnecessary `isnan()` check. It is a compiler warning, not a shader compilation failure or renderer error. No shared code was edited.
+1. **`perf.kick` does not exist when a scene is built.** Fields that flash on the GPU (`GlowField`, the candle, sprite and paper shaders) need a kick uniform at construction. `index.js` keeps a `{ uniform }` twin and copies `perf.kick.uniform` into it every frame. A `ctx.kick` (the Performer's envelope, available in `createScene`) would remove the copy.
+2. **Only the key light casts shadows**, so the rim lights shine through the skull into the mouth. The tongue is therefore shaded like the lining (its own small shader) instead of by the scene's lights, and the palette rim is kept low (36).
+3. **`Stage` sets the halo's inner ring and bar levels itself.** `Retablo.update` scales them after `super.update` so the sunburst glows without burning out.
 
-## Finishing review
+## Open points
 
-- Right altar has four smaller candles. The manager found the first recessed placement hidden by the jacket; the follow-up brings them forward and lowers them beside the narrower lower torso. Associated plinths, offerings and light moved with them. `balance01-corner.jpg` shows a visible lower-right cluster while leaving the status corner dark. Flame centers project to x=0.695–0.714 at 16:9; visible solid geometry ends at x=0.726 (x=0.748 at minimum aspect 1.62), before the status region at x=0.75. Wax height/radius are 48%/76% of the matching left-side style, with shared flicker.
-- Flower petals and small beads use 10x6 sphere segments instead of 12x8. Skull relief, crown flower count, tooth geometry and jaw rig are unchanged.
-- Final captures and feature/performance documentation are in `README.md`; text logs are under `shots/calavera/work/`.
-- Images were not opened in this session. Fine visual judgment remains with the manager, as requested.
+- The corazón is still the hottest thing below the face on a kick; it could take a second, deeper glass layer.
+- The wall's niches are painted with a parallax offset rather than modelled; at the edge of a 4:1 screen they are flat when seen very obliquely.
+- Blinks, the wake flourish and long-run motion were checked in code and in single frames (`sleep`, `wake`, `happy`), not as sequences.

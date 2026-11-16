@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { frontGeometry } from '../../core/geometry.js';
-import { polygonize, chain } from '../../core/sdf.js';
 import { skinMaterial } from '../../core/skin.js';
+import { Spring } from '../../core/glow.js';
+import { lameMaps, hairMaps, LAME_COLUMNS } from './maps.js';
 
-// All ornament is geometry: bowed lacquer lamellae, braided odoshi, raised gilt and
-// tapered hair locks. Only shoulders, individual hair clumps and the mon move.
+// The armour: laced lames (kebiki-odoshi as a material, not as geometry), a ribbed kabuto with a
+// peak that shades the face, a crescent maedate, keratin horns in gilt ferrules, fukigaeshi, a
+// flared shikoro, o-sode that wrap the shoulders, and long white hair built from strand cards with
+// an anisotropic sheen. Only the shoulders, the mon, the tassels and the hair move.
 const TAU = Math.PI * 2;
 
 function mesh(parent, geometry, material, x = 0, y = 0, z = 0) {
@@ -17,92 +19,218 @@ function mesh(parent, geometry, material, x = 0, y = 0, z = 0) {
 
 function cord(parent, points, material, radius = 0.012, segments = 18) {
   const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
-  const m = mesh(parent, new THREE.TubeGeometry(curve, segments, radius, 5, false), material);
-  // Thin cords cast imperceptible shadows; skipping them keeps the shadow pass in budget.
+  const m = mesh(parent, new THREE.TubeGeometry(curve, segments, radius, 6, false), material);
+  // Thin cords and beads cast imperceptible shadows; skipping them keeps the shadow pass small.
   m.userData.noShadow = true;
   return m;
 }
 
-function band(width, height, thickness, bow = 0.12, rise = 0.02, holes = []) {
-  // A small chamfer gives lacquer a crisp rolled edge. Narrow metal bindings must
-  // not inherit the old full-size bevel, which made every row look like a pipe.
+// A bowed bar with a small chamfer: solid lacquer plates and gilt edge strips.
+function band(width, height, thickness, bow = 0.12, rise = 0.02) {
   const outline = [];
-  for (let i = 0; i <= 12; i++) {
-    const u = i / 12 * 2 - 1;
-    outline.push([u * width / 2, height / 2 + rise * u * u]);
-  }
-  for (let i = 12; i >= 0; i--) {
-    const u = i / 12 * 2 - 1;
-    outline.push([u * width / 2, -height / 2 + rise * u * u]);
-  }
+  for (let i = 0; i <= 12; i++) { const u = i / 12 * 2 - 1; outline.push([u * width / 2, height / 2 + rise * u * u]); }
+  for (let i = 12; i >= 0; i--) { const u = i / 12 * 2 - 1; outline.push([u * width / 2, -height / 2 + rise * u * u]); }
   const shape = new THREE.Shape(outline.map(([x, y]) => new THREE.Vector2(x, y)));
-  // Real pierced slots: the laces enter the plate, with the dark lining visible
-  // behind their openings. Eight sides suffice at their small projected size.
-  for (const [x, y] of holes) {
-    const hole = new THREE.Path();
-    for (let k = 0; k <= 8; k++) {
-      const a = -k / 8 * TAU;
-      const px = x + Math.cos(a) * .034, py = y + Math.sin(a) * .014;
-      if (k === 0) hole.moveTo(px, py); else hole.lineTo(px, py);
-    }
-    shape.holes.push(hole);
-  }
-  const bevel = Math.min(height * .20, holes.length ? .003 : .009);
-  const g = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: true,
-    bevelSize: bevel, bevelThickness: bevel, bevelSegments: 1, curveSegments: 1 });
+  const bevel = Math.min(height * 0.2, 0.009);
+  const g = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 1, curveSegments: 1 });
   g.translate(0, 0, -thickness / 2);
   const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const u = p.getX(i) / (width / 2);
-    p.setZ(i, p.getZ(i) + bow * (1 - u * u));
-  }
+  for (let i = 0; i < p.count; i++) { const u = p.getX(i) / (width / 2); p.setZ(i, p.getZ(i) + bow * (1 - u * u)); }
   g.computeVertexNormals();
   return g;
 }
 
-function laceSlots(width, columns, spacing, rise) {
-  return columns.flatMap(col => {
-    const x = col * spacing, y = rise * (x / (width / 2)) ** 2;
-    return [[x, y + .079], [x, y - .081]];
-  });
+// Cross-section of a lame from its upper edge down: tucked under the row above, swelling, flaring
+// out over the row below, then turned under. [v, how far it stands out]
+const LAME_PROFILE = [[0, -0.014], [0.26, 0.004], [0.7, 0.014], [1, 0.03], [1, 0.004]];
+
+function grid(rows, segs, point, cols) {
+  const pos = [], uv = [], idx = [];
+  for (let r = 0; r < rows.length; r++) for (let i = 0; i <= segs; i++) {
+    const [v, out] = rows[r];
+    point(i / segs, v, out, r === rows.length - 1, pos);
+    uv.push(i / segs * cols / LAME_COLUMNS, 1 - v);
+    if (r && i) { const b = r * (segs + 1) + i, a = b - segs - 1; idx.push(a - 1, b - 1, b, a - 1, b, a); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
 }
 
-function eyelets(parent, slots, material, width, bow, y, z) {
-  const parts = slots.map(([x, sy]) => new THREE.RingGeometry(.014, .017, 8)
-    .scale(.034 / .014, 1, 1).translate(x, y + sy, z + bow * (1 - (x / (width / 2)) ** 2)));
-  mesh(parent, mergeGeometries(parts), material);
+// One laced lame of a bowed plate (cuirass, sode). `cols` is its number of braid columns.
+export function lameGeometry(width, height, bow, rise, cols, segs = 22) {
+  return grid(LAME_PROFILE, segs, (s, v, out, under, pos) => {
+    const u = s * 2 - 1;
+    pos.push(u * width / 2, height * (0.5 - v) + rise * u * u - (under ? 0.012 : 0), bow * (1 - u * u) + out);
+  }, cols);
+}
+
+// One laced lame wrapped round an axis (throat guard, neck guard), flaring by `flare` toward its
+// lower edge. Angles are measured from +z toward +x.
+export function arcLameGeometry(radius, flare, height, start, length, cols, segs = 36) {
+  return grid(LAME_PROFILE, segs, (s, v, out, under, pos) => {
+    const a = start + length * s, r = radius + flare * v + out;
+    pos.push(Math.sin(a) * r, height * (0.5 - v) - (under ? 0.012 : 0), Math.cos(a) * r);
+  }, cols);
+}
+
+// A ribbon of hair along a curve: three vertices across with a slight cup, root-to-tip uv.y, a
+// per-card phase for the sway and the strand direction for the anisotropic highlight.
+function cardGeometry(points, width, facing, { steps = 14, phase = 0.5, tone = 1, cup = 0.2 } = {}) {
+  const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
+  const pos = [], uv = [], col = [], ph = [], tan = [], idx = [];
+  const t = new THREE.Vector3(), across = new THREE.Vector3(), nrm = new THREE.Vector3();
+  for (let j = 0; j <= steps; j++) {
+    const v = j / steps, p = curve.getPoint(v);
+    curve.getTangent(v, t);
+    across.crossVectors(t, facing).normalize();
+    nrm.crossVectors(across, t).normalize();
+    const w = width * (0.8 + 0.2 * Math.sin(v * Math.PI));
+    const shade = tone * (0.4 + 0.6 * THREE.MathUtils.smoothstep(v, 0.0, 0.22));
+    for (let k = -1; k <= 1; k++) {
+      const out = k === 0 ? cup * w : 0;
+      pos.push(p.x + across.x * w * k * 0.5 + nrm.x * out, p.y + across.y * w * k * 0.5 + nrm.y * out, p.z + across.z * w * k * 0.5 + nrm.z * out);
+      uv.push((k + 1) / 2, v); col.push(shade, shade, shade); ph.push(phase); tan.push(t.x, t.y, t.z);
+    }
+    if (j < steps) { const a = j * 3; idx.push(a, a + 1, a + 3, a + 1, a + 4, a + 3, a + 1, a + 2, a + 4, a + 2, a + 5, a + 4); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('aPhase', new THREE.Float32BufferAttribute(ph, 1));
+  g.setAttribute('aTan', new THREE.Float32BufferAttribute(tan, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+// The long flow of the hair on one side: where lock `u` (0 at the temple … 1 behind the ear) runs.
+function hairPath(side, u, { len = 1.64, bend = 0, drift = 0, spread = 0, tip = 0, lift = 0 } = {}) {
+  const x0 = side * (0.66 + 0.26 * u), y0 = 0.52 - 0.10 * u, z0 = 0.22 - 0.55 * u + lift;
+  return [
+    [x0, y0, z0],
+    [x0 + side * (0.13 + 0.12 * u + bend), y0 - len * 0.22, z0 + 0.10],
+    [x0 + side * (0.27 + 0.20 * u + bend + drift * 0.35), y0 - len * 0.48, z0 + 0.25 + spread],
+    [x0 + side * (0.27 + 0.18 * u + drift), y0 - len * 0.76, z0 + 0.38 + spread],
+    [x0 + side * (0.20 + 0.10 * u + tip + drift * 1.6), y0 - len, z0 + 0.45],
+  ];
+}
+
+function hairGeometry(side, fx) {
+  let n = side > 0 ? 7 : 19;
+  const rnd = () => ((n = (n * 16807) % 2147483647) / 2147483647);
+  const facing = (u) => new THREE.Vector3(side * (0.4 + 0.45 * u), 0.05, 0.92 - 0.55 * u).normalize();
+  const parts = [];
+  // Broad, darker under-sheets carry the volume.
+  for (let i = 0; i < 8; i++) {
+    const u = i / 7;
+    parts.push(cardGeometry(hairPath(side, u, { len: 1.6 + 0.2 * Math.sin(i * 2.3) - u * 0.08, bend: 0.06 * Math.sin(i * 1.7), lift: -0.035 }),
+      0.21 + 0.05 * rnd(), facing(u), { phase: u * 0.9 + 0.03, tone: 0.5 + 0.12 * rnd(), cup: 0.12 }));
+  }
+  // The visible sheets, in families that share a flow.
+  const mid = fx > 1 ? 22 : 13;
+  for (let i = 0; i < mid; i++) {
+    const family = i % 11, u = family / 10 + (rnd() - 0.5) * 0.05, r = rnd();
+    parts.push(cardGeometry(hairPath(side, Math.max(0, Math.min(1, u)), {
+      len: 1.66 + 0.22 * Math.sin(family * 2.3) - u * 0.08 + (r - 0.5) * 0.24, bend: 0.07 * Math.sin(family * 1.7),
+      drift: (rnd() - 0.5) * 0.06, spread: (rnd() - 0.5) * 0.07, tip: 0.12 * Math.sin(family * 1.2), lift: 0.012 + rnd() * 0.02,
+    }), 0.1 + 0.06 * rnd(), facing(u), { phase: family / 11 + (rnd() - 0.5) * 0.05, tone: 0.82 + 0.18 * rnd() }));
+  }
+  // Loose strands that leave the mass.
+  const fly = fx > 1 ? 9 : fx > 0 ? 4 : 0;
+  for (let i = 0; i < fly; i++) {
+    const u = rnd();
+    parts.push(cardGeometry(hairPath(side, u, { len: 1.5 + rnd() * 0.45, bend: 0.05 * (rnd() - 0.5), drift: 0.07 + rnd() * 0.07, spread: 0.04, tip: 0.1, lift: 0.045 }),
+      0.035 + 0.03 * rnd(), facing(u), { phase: rnd(), tone: 1, cup: 0.3 }));
+  }
+  // Two locks in front of the temple frame the face and hide the edge of the mask.
+  for (let i = 0; i < 2; i++) {
+    const x0 = side * (0.70 + i * 0.05), z0 = 0.44 - i * 0.07, len = 1.02 + i * 0.3;
+    parts.push(cardGeometry([[x0, 0.56, z0], [x0 + side * 0.07, 0.56 - len * 0.3, z0 + 0.13], [x0 + side * 0.10, 0.56 - len * 0.65, z0 + 0.2], [x0 + side * (0.06 + i * 0.06), 0.56 - len, z0 + 0.22]],
+      0.085, new THREE.Vector3(side * 0.55, 0, 0.83).normalize(), { phase: 0.2 + i * 0.3, tone: 0.95, steps: 12 }));
+  }
+  const merged = mergeGeometries(parts);
   for (const part of parts) part.dispose();
+  return merged;
+}
+
+// Hair shading: three's diffuse light plus two Kajiya-Kay lobes (the warm key and the moon behind),
+// shifted strand by strand, a back-lit rim, and a vertex stage that sways the lengths, throws
+// them on a kick and lets them hang back against a turn of the head.
+function hairMaterial(uniforms, { map = null, quality = null, color = 0xe6eaee } = {}) {
+  const m = new THREE.MeshStandardMaterial({ color, roughness: 0.78, metalness: 0, envMapIntensity: 0.25, vertexColors: true, side: THREE.DoubleSide,
+    map, alphaTest: map ? 0.3 : 0, alphaToCoverage: !!map && (quality?.msaa ?? 0) > 0 });
+  m.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute float aPhase; attribute vec3 aTan;
+        uniform float uTime, uSway, uGust, uLag;
+        varying vec2 vHairUv; varying vec3 vHairT;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vHairUv = uv; float ht = uv.y * uv.y;
+        float la = -uLag * ht, lc = cos(la), ls = sin(la);
+        transformed.xz = mat2(lc, -ls, ls, lc) * transformed.xz;
+        transformed.x += (sin(uTime * 1.1 + aPhase * 6.28 + uv.y * 3.0) * 0.05 * uSway + uGust * 0.09 * sin(aPhase * 9.0 + 1.0)) * ht;
+        transformed.z += (sin(uTime * 0.83 + aPhase * 9.1 + uv.y * 2.2) * 0.04 * uSway + uGust * 0.07) * ht;
+        transformed.y += sin(uTime * 0.6 + aPhase * 3.0) * 0.01 * ht * uSway;
+        vHairT = normalize(normalMatrix * aTan);`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec2 vHairUv; varying vec3 vHairT;
+        uniform vec3 uHairKey, uHairRim, uHairKeyCol, uHairRimCol; uniform float uHairSpec;`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        {
+          #ifdef USE_MAP
+            float strand = sampledDiffuseColor.r;
+          #else
+            float strand = 0.8;
+          #endif
+          vec3 hT = normalize(vHairT), hV = normalize(vViewPosition);
+          vec3 hTs = normalize(hT + normal * ((strand - 0.8) * 0.9 - 0.1));
+          vec3 hLk = normalize((viewMatrix * vec4(uHairKey, 0.0)).xyz), hLr = normalize((viewMatrix * vec4(uHairRim, 0.0)).xyz);
+          float t1 = dot(hTs, normalize(hLk + hV)), t2 = dot(hTs, normalize(hLr + hV));
+          float sin1 = sqrt(max(0.0, 1.0 - t1 * t1)), sin2 = sqrt(max(0.0, 1.0 - t2 * t2));
+          float lit = smoothstep(-0.3, 0.5, dot(normal, hLk));
+          float rim = pow(1.0 - abs(dot(normal, hV)), 3.0) * (0.5 + 0.5 * dot(hLr, -hV));
+          vec3 sheen = uHairKeyCol * (pow(sin1, 110.0) * 0.8 + pow(sin1, 16.0) * 0.1) * lit
+            + uHairRimCol * (pow(sin2, 36.0) * 0.45 + rim * 0.5);
+          totalEmissiveRadiance += sheen * uHairSpec * diffuseColor.rgb * mix(0.25, 1.0, smoothstep(0.02, 0.3, vHairUv.y));
+        }`);
+  };
+  m.customProgramCacheKey = () => 'oni-hair-cards-1';
+  return m;
 }
 
 function hornGeometry() {
-  // A continuous sweep spends polygons on the silhouette, not an invisible SDF
-  // voxel grid. Mild lengthwise fluting keeps each horn organic at close range.
-  const curve = new THREE.CatmullRomCurve3([[.62, .7, .14], [1.02, .92, .18],
-    [1.32, 1.3, .16], [1.36, 1.74, .1], [1.2, 2.08, .04], [.98, 2.26, 0]]
-    .map(p => new THREE.Vector3(...p)));
-  const radius = new THREE.CatmullRomCurve3([.21, .18, .14, .095, .045, .001]
-    .map((r, i) => new THREE.Vector3(r, i, 0)));
+  // A continuous sweep spends polygons on the silhouette. Mild lengthwise fluting keeps each horn
+  // organic at close range; the colour runs from a near-black root through amber to a bone tip.
+  const curve = HORN_CURVE(), radius = HORN_RADIUS();
   const steps = 56, sides = 20, frames = curve.computeFrenetFrames(steps, false);
   const positions = [], colors = [], uv = [], indices = [];
+  const root = new THREE.Color(0.05, 0.035, 0.03), amber = new THREE.Color(0.30, 0.15, 0.07), bone = new THREE.Color(0.86, 0.78, 0.62), c = new THREE.Color();
   for (const side of [-1, 1]) {
     const offset = positions.length / 3;
     for (let j = 0; j <= steps; j++) {
       const t = j / steps, p = curve.getPoint(t), r = radius.getPoint(t).x;
       for (let k = 0; k <= sides; k++) {
         const a = k / sides * TAU;
-        const growth = 1 + .018 * Math.cos(a * 5 + t * 3) + .009 * Math.sin(a * 9 - t * 2);
-        const n = frames.normals[j].clone().multiplyScalar(Math.cos(a))
-          .addScaledVector(frames.binormals[j], Math.sin(a));
+        const growth = 1 + 0.018 * Math.cos(a * 5 + t * 3) + 0.009 * Math.sin(a * 9 - t * 2);
+        const n = frames.normals[j].clone().multiplyScalar(Math.cos(a)).addScaledVector(frames.binormals[j], Math.sin(a));
         const v = p.clone().addScaledVector(n, r * growth);
         positions.push(v.x * side, v.y, v.z);
         uv.push(k / sides, t);
-        const age = THREE.MathUtils.clamp((v.y - .7) / 1.4, 0, 1);
-        const grain = .96 + .04 * Math.sin(a * 7 + Math.sin(t * 6) * .45);
-        colors.push((.8 - age * .36) * grain, (.46 - age * .18) * grain, (.43 - age * .16) * grain);
+        const grain = 0.94 + 0.06 * Math.sin(a * 7 + Math.sin(t * 6) * 0.45);
+        if (t < 0.55) c.copy(root).lerp(amber, THREE.MathUtils.smoothstep(t, 0.12, 0.55)); else c.copy(amber).lerp(bone, THREE.MathUtils.smoothstep(t, 0.55, 0.98));
+        colors.push(c.r * grain, c.g * grain, c.b * grain);
         if (j < steps && k < sides) {
-          const n = offset + j * (sides + 1) + k, next = n + sides + 1;
-          if (side > 0) indices.push(n, n + 1, next, n + 1, next + 1, next);
-          else indices.push(n, next, n + 1, n + 1, next, next + 1);
+          const q = offset + j * (sides + 1) + k, next = q + sides + 1;
+          if (side > 0) indices.push(q, q + 1, next, q + 1, next + 1, next);
+          else indices.push(q, next, q + 1, q + 1, next, next + 1);
         }
       }
     }
@@ -116,120 +244,80 @@ function hornGeometry() {
   const normals = geo.attributes.normal;
   for (let side = 0; side < 2; side++) for (let j = 0; j <= steps; j++) {
     const a = side * (steps + 1) * (sides + 1) + j * (sides + 1), b = a + sides;
-    const n = new THREE.Vector3().fromBufferAttribute(normals, a)
-      .add(new THREE.Vector3().fromBufferAttribute(normals, b)).normalize();
+    const n = new THREE.Vector3().fromBufferAttribute(normals, a).add(new THREE.Vector3().fromBufferAttribute(normals, b)).normalize();
     normals.setXYZ(a, n.x, n.y, n.z); normals.setXYZ(b, n.x, n.y, n.z);
   }
   return geo;
 }
+const HORN_CURVE = () => new THREE.CatmullRomCurve3([[0.62, 0.7, 0.14], [1.02, 0.92, 0.18], [1.32, 1.3, 0.16], [1.36, 1.74, 0.1], [1.2, 2.08, 0.04], [0.98, 2.26, 0]].map(p => new THREE.Vector3(...p)));
+const HORN_RADIUS = () => new THREE.CatmullRomCurve3([0.21, 0.18, 0.14, 0.095, 0.045, 0.001].map((r, i) => new THREE.Vector3(r, i, 0)));
 
-function lockGeometry(points, width, depth, steps = 18, sides = 6, phase = .5, tone = 1) {
-  // Transport the ellipse along the curve so bends keep their volume. Horizontal
-  // rings made the previous hair kink into ribbons wherever a lock swept outward.
-  const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
-  const positions = [], uv = [], indices = [], colors = [], phases = [];
-  const tangent = curve.getTangent(0), previous = tangent.clone();
-  const across = new THREE.Vector3(1, 0, 0).addScaledVector(tangent, -tangent.x).normalize();
-  const normal = new THREE.Vector3(), rotation = new THREE.Quaternion();
-  for (let j = 0; j <= steps; j++) {
-    const t = j / steps, p = curve.getPoint(t);
-    tangent.copy(curve.getTangent(t));
-    rotation.setFromUnitVectors(previous, tangent);
-    across.applyQuaternion(rotation).addScaledVector(tangent, -across.dot(tangent)).normalize();
-    normal.crossVectors(tangent, across).normalize();
-    previous.copy(tangent);
-    const taper = Math.max(.004, Math.pow(1 - t, .7)) * (.70 + .43 * Math.sin(t * Math.PI));
-    const rootShade = .36 + .64 * THREE.MathUtils.smoothstep(t, .015, .27);
-    const shade = tone * rootShade * (1 - .07 * t);
-    for (let k = 0; k <= sides; k++) {
-      const a = k / sides * TAU + Math.sin(t * 2.8 + phase * TAU) * .10;
-      const x = Math.cos(a) * width * taper, z = Math.sin(a) * depth * taper;
-      positions.push(p.x + across.x * x + normal.x * z,
-        p.y + across.y * x + normal.y * z, p.z + across.z * x + normal.z * z);
-      uv.push(k / sides, t);
-      colors.push(shade, shade, shade);
-      phases.push(phase);
-      if (j < steps && k < sides) {
-        const n = j * (sides + 1) + k;
-        indices.push(n, n + 1, n + sides + 1, n + 1, n + sides + 2, n + sides + 1);
+// Gilt sleeves that follow the horn's own sweep between t0 and t1 (ferrules and tips), both sides.
+function hornSleeves(t0, t1, grow0, grow1, steps = 10, sides = 16) {
+  const hc = HORN_CURVE(), hr = HORN_RADIUS(), frames = hc.computeFrenetFrames(80, false), parts = [];
+  for (const side of [-1, 1]) {
+    const pos = [], idx = [];
+    for (let j = 0; j <= steps; j++) {
+      const s = j / steps, t = t0 + (t1 - t0) * s, p = hc.getPoint(t), f = Math.min(80, Math.round(t * 80));
+      const r = hr.getPoint(t).x * (grow0 + (grow1 - grow0) * s) + 0.002;
+      for (let k = 0; k <= sides; k++) {
+        const a = k / sides * TAU, n = frames.normals[f], b = frames.binormals[f];
+        pos.push((p.x + r * (Math.cos(a) * n.x + Math.sin(a) * b.x)) * side, p.y + r * (Math.cos(a) * n.y + Math.sin(a) * b.y), p.z + r * (Math.cos(a) * n.z + Math.sin(a) * b.z));
+        if (j < steps && k < sides) {
+          const q = j * (sides + 1) + k;
+          if (side > 0) idx.push(q, q + 1, q + sides + 1, q + 1, q + sides + 2, q + sides + 1); else idx.push(q, q + sides + 1, q + 1, q + 1, q + sides + 1, q + sides + 2);
+        }
       }
     }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  g.setAttribute('aPhase', new THREE.Float32BufferAttribute(phases, 1));
-  g.setIndex(indices);
-  g.computeVertexNormals();
-  // The duplicated UV seam must share a normal, or every lock gets a bright edge.
-  const normals = g.attributes.normal, seam = new THREE.Vector3();
-  for (let j = 0; j <= steps; j++) {
-    const a = j * (sides + 1), b = a + sides;
-    seam.set(normals.getX(a) + normals.getX(b), normals.getY(a) + normals.getY(b),
-      normals.getZ(a) + normals.getZ(b)).normalize();
-    normals.setXYZ(a, seam.x, seam.y, seam.z); normals.setXYZ(b, seam.x, seam.y, seam.z);
-  }
-  return g;
-}
-
-// Fine locks share twelve larger flows, with staggered tips and occasional loose
-// wisps. Root-to-tip UVs and per-lock phase preserve the anchored sway contract.
-function hairGeometry(side, count, seed) {
-  let n = seed;
-  const rnd = () => ((n = (n * 16807) % 2147483647) / 2147483647);
-  const parts = [];
-  for (let i = 0; i < count; i++) {
-    const family = i % 12, u = family / 11, r = rnd(), w = rnd();
-    const spread = (rnd() - .5) * .08, loose = i % 9 === 0;
-    const x0 = side * (.63 + .28 * u + spread), y0 = .445 - .10 * u + (r - .5) * .025;
-    const z0 = .20 - .53 * u + (w - .5) * .075;
-    const len = 1.64 + .23 * Math.sin(family * 2.3) - u * .08 + (r - .5) * .25;
-    const bend = .075 * Math.sin(family * 1.7), tip = .13 * Math.sin(family * 1.2);
-    const drift = loose ? .07 + rnd() * .055 : (rnd() - .5) * .055;
-    const pts = [
-      [x0, y0, z0],
-      [x0 + side * (.15 + .14 * u + bend), y0 - len * .22, z0 + .10],
-      [x0 + side * (.31 + .23 * u + bend + drift * .35), y0 - len * .48, z0 + .23 + spread],
-      [x0 + side * (.29 + .20 * u + .09 * Math.cos(family * 1.7) + drift), y0 - len * .76, z0 + .34 + spread],
-      [x0 + side * (.20 + .11 * u + tip + drift * 1.6), y0 - len, z0 + .40 + .04 * w],
-    ];
-    const width = loose ? .012 + .009 * w : .026 + .032 * w;
-    const g = lockGeometry(pts, width, width * (.48 + .14 * r), 14, 6,
-      family / 12 + (rnd() - .5) * .055, .82 + .18 * rnd());
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
     parts.push(g);
   }
-  const merged = mergeGeometries(parts);
-  for (const part of parts) part.dispose();
-  return merged;
+  return mergeGeometries(parts);
 }
 
 // A fusa tassel: a knot, a gilt cap and a fall of silk threads.
 function tassel(parent, silk, gold, length = 0.34) {
   const g = new THREE.Group();
   parent.add(g);
-  mesh(g, new THREE.SphereGeometry(0.055, 14, 10), silk, 0, 0, 0).scale.set(1, 1.15, 0.8);
-  mesh(g, new THREE.CylinderGeometry(0.045, 0.06, 0.06, 14), gold, 0, -0.07, 0);
+  mesh(g, new THREE.SphereGeometry(0.045, 14, 10), silk, 0, 0, 0).scale.set(1, 1.15, 0.8);
+  mesh(g, new THREE.CylinderGeometry(0.038, 0.05, 0.05, 14), gold, 0, -0.06, 0);
   const threads = [];
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * TAU, rr = 0.03 + (i % 3) * 0.012;
-    const c = new THREE.CylinderGeometry(0.006, 0.004, length * (0.85 + (i % 4) * 0.05), 4).translate(0, -length / 2, 0);
-    c.translate(Math.cos(a) * rr, -0.09, Math.sin(a) * rr);
-    threads.push(c);
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * TAU, rr = 0.024 + (i % 3) * 0.01;
+    threads.push(new THREE.CylinderGeometry(0.006, 0.004, length * (0.85 + (i % 4) * 0.05), 4).translate(0, -length / 2, 0).translate(Math.cos(a) * rr, -0.08, Math.sin(a) * rr));
   }
   mesh(g, mergeGeometries(threads), silk);
+  g.traverse(o => { o.userData.noCast = true; });
   return g;
 }
 
 function crescentGeometry() {
-  // An upward-pointing crescent maedate, with an elegant thin cutout.
-  const s = new THREE.Shape();
-  s.moveTo(-0.62, 0.52);
-  s.bezierCurveTo(-0.52, 0.04, -0.28, -0.13, 0, -0.13);
-  s.bezierCurveTo(0.28, -0.13, 0.52, 0.04, 0.62, 0.52);
-  s.bezierCurveTo(0.28, 0.12, -0.28, 0.12, -0.62, 0.52);
-  return new THREE.ExtrudeGeometry(s, { depth: 0.045, bevelEnabled: true,
-    bevelSegments: 2, bevelSize: 0.014, bevelThickness: 0.01, curveSegments: 24 });
+  // An upward-pointing crescent maedate: a lens-sectioned blade between two curves, dished like the
+  // real thing (the tips come forward, the blade rolls top to bottom), so its reflection sweeps
+  // across it as the head moves instead of switching on and off.
+  const bez = (a, b, c, d, t) => { const u = 1 - t; return [u * u * u * a[0] + 3 * u * u * t * b[0] + 3 * u * t * t * c[0] + t * t * t * d[0], u * u * u * a[1] + 3 * u * u * t * b[1] + 3 * u * t * t * c[1] + t * t * t * d[1]]; };
+  const outer = (s) => (s < 0.5 ? bez([-0.62, 0.52], [-0.52, 0.04], [-0.28, -0.13], [0, -0.13], s * 2) : bez([0, -0.13], [0.28, -0.13], [0.52, 0.04], [0.62, 0.52], s * 2 - 1));
+  const inner = (s) => bez([-0.62, 0.52], [-0.28, 0.12], [0.28, 0.12], [0.62, 0.52], s);
+  const N = 44, M = 6, pos = [], uv = [], idx = [];
+  for (const face of [1, -1]) {
+    const base = pos.length / 3;
+    for (let i = 0; i <= N; i++) for (let j = 0; j <= M; j++) {
+      // Stop just short of the tips, where the two curves meet and the strip would collapse.
+      const s = 0.012 + 0.976 * i / N, t = j / M, o = outer(s), n = inner(s);
+      const x = o[0] + (n[0] - o[0]) * t, y = o[1] + (n[1] - o[1]) * t;
+      const lens = Math.pow(Math.sin(Math.PI * t), 0.7) * Math.min(0.032, Math.hypot(n[0] - o[0], n[1] - o[1]) * 0.2);
+      pos.push(x, y, 0.34 * x * x + 0.22 * (y - 0.1) * (y - 0.1) + (face > 0 ? lens : -lens * 0.4));
+      uv.push(s, t);
+      if (i && j) { const q = base + i * (M + 1) + j, r = q - M - 1; if (face > 0) idx.push(r - 1, q - 1, q, r - 1, q, r); else idx.push(r - 1, q, q - 1, r - 1, r, q); }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
 }
 
 function tomoeGeometry() {
@@ -238,254 +326,198 @@ function tomoeGeometry() {
   s.bezierCurveTo(-0.095, 0.035, -0.105, 0.16, -0.025, 0.205);
   s.bezierCurveTo(0.11, 0.278, 0.25, 0.09, 0.21, -0.055);
   s.bezierCurveTo(0.215, 0.11, 0.055, 0.13, 0.03, 0.05);
-  return new THREE.ExtrudeGeometry(s, { depth: 0.017, bevelEnabled: true,
-    bevelSegments: 2, bevelSize: 0.007, bevelThickness: 0.005, curveSegments: 18 });
+  return new THREE.ExtrudeGeometry(s, { depth: 0.017, bevelEnabled: true, bevelSegments: 2, bevelSize: 0.007, bevelThickness: 0.005, curveSegments: 18 });
 }
 
-export function buildArmor({ body, head, materials }) {
-  const { lacquer, black, gold, trim, core } = materials;
-  const movers = [], keep = [];
-  const shoulders = [], tassels = [];
-  // Red silk for the hanging cords and tassels.
-  const silk = materials.silk = new THREE.MeshPhysicalMaterial({ color: 0x7a1420, roughness: .68, sheen: .52, sheenRoughness: .65, sheenColor: 0xd76863, envMapIntensity: .28 });
-  // Keep the palette/audio-controlled cord key, but let actual light describe silk.
-  const thread = materials.cord = new THREE.MeshPhysicalMaterial({ color: 0x9c3540, roughness: .68,
-    metalness: 0, sheen: .6, sheenRoughness: .62, sheenColor: 0xd99889,
-    emissive: 0x661921, emissiveIntensity: .06, envMapIntensity: .3 });
-  const lining = materials.armorLining = new THREE.MeshStandardMaterial({ color: 0x08090c, roughness: .9 });
-  // Hair sways from the root; the vertex shader bends each strand by its own phase.
-  const hairUniforms = { uTime: { value: 0 }, uSway: { value: 1 } };
-  const hair = materials.hair = new THREE.MeshPhysicalMaterial({ color: 0xd8dde2,
-    roughness: .66, metalness: 0, specularIntensity: .12, anisotropy: .3,
-    anisotropyRotation: Math.PI / 2, sheen: .30, sheenRoughness: .60,
-    sheenColor: 0xd1dde2, envMapIntensity: .16, vertexColors: true });
-  hair.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, hairUniforms);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aPhase;\nuniform float uTime;\nuniform float uSway;\nvarying vec2 vHairUv;\nvarying float vHairPhase;')
-      .replace('#include <begin_vertex>', [
-        '#include <begin_vertex>',
-        'vHairUv = uv; vHairPhase = aPhase; float ht = uv.y * uv.y;',
-        'transformed.x += sin(uTime * 1.1 + aPhase * 6.28 + uv.y * 3.0) * 0.05 * ht * uSway;',
-        'transformed.z += sin(uTime * 0.83 + aPhase * 9.1 + uv.y * 2.2) * 0.04 * ht * uSway;',
-        'transformed.y += sin(uTime * 0.6 + aPhase * 3.0) * 0.01 * ht * uSway;',
-      ].join('\n'));
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vHairUv;\nvarying float vHairPhase;')
-      .replace('#include <color_fragment>', [
-        '#include <color_fragment>',
-        // Fine longitudinal filaments fade below pixel size instead of aliasing.
-        'float strand = vHairUv.x * 113.097 + sin(vHairUv.y * 8.0 + vHairPhase * 6.28) * .35;',
-        'float resolved = 1.0 - smoothstep(.45, 2.6, fwidth(strand));',
-        'float fiber = .96 + .04 * sin(strand) * resolved;',
-        'diffuseColor.rgb *= fiber;',
-      ].join('\n'))
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor += .035 * (1.0 - fiber);')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= mix(.12, .65, smoothstep(.04, .32, vHairUv.y));')
-      // Nearby shoulder lights should catch silk, not turn the thin tips into
-      // blooming white bulbs. A soft shoulder preserves hue and highlight shape.
-      .replace('#include <opaque_fragment>', [
-        'float hairPeak = max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b));',
-        'float hairHighlight = max(0.0, hairPeak - .80);',
-        'outgoingLight *= (min(hairPeak, .80) + hairHighlight / (1.0 + hairHighlight / .25)) / max(hairPeak, .001);',
-        '#include <opaque_fragment>',
-      ].join('\n'));
+// A small gilt blossom: a boss ringed by petals.
+function blossom(parent, gold, x, y, z, size = 1, petals = 8) {
+  const parts = [new THREE.SphereGeometry(0.03 * size, 12, 8).scale(1, 1, 0.5)];
+  for (let k = 0; k < petals; k++) {
+    const a = k / petals * TAU;
+    parts.push(new THREE.SphereGeometry(0.026 * size, 7, 5).scale(0.55, 1.4, 0.35).rotateZ(a - Math.PI / 2).translate(Math.cos(a) * 0.05 * size, Math.sin(a) * 0.05 * size, 0));
+  }
+  const m = mesh(parent, mergeGeometries(parts), gold, x, y, z);
+  m.userData.noShadow = true;
+  return m;
+}
+
+// The materials the armour adds to the character's set: the laced lame, the hair and the silk of the cords.
+export function createArmorMaterials(materials, quality = null) {
+  const maps = lameMaps(quality?.textureScale ?? 1);
+  const lame = materials.lameUniforms = {
+    lacquer: { value: new THREE.Color(0x0d0e12) }, silk: { value: new THREE.Color(0x7d1420) },
+    gold: { value: new THREE.Color(0xe0b060) }, glow: { value: 0 },
   };
-  hair.customProgramCacheKey = () => 'oni-hair-transported-silk-v3';
+  const lameMaterial = (silkKey) => {
+    const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.26, metalness: 0, clearcoat: 0.9, clearcoatRoughness: 0.14,
+      envMapIntensity: 0.9, side: THREE.DoubleSide, map: maps.map, normalMap: maps.normalMap });
+    m.normalScale.set(0.9, 0.9);
+    m.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, { uLameLacquer: lame.lacquer, uLameSilk: lame[silkKey], uLameGold: lame.gold, uLameGlow: lame.glow });
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec3 uLameLacquer, uLameSilk, uLameGold;\nuniform float uLameGlow;')
+        // The map is data: silk mask, shade, gold dust. The colours come from the palette.
+        .replace('#include <map_fragment>', `
+          vec4 lameT = texture2D(map, vMapUv);
+          diffuseColor.rgb = mix(mix(uLameLacquer, uLameSilk, lameT.r) * (0.25 + 0.75 * lameT.g), uLameGold, lameT.b);`)
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(roughnessFactor, 0.86, lameT.r), 0.4, lameT.b);')
+        .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = lameT.b;')
+        // The lacing answers the beat by glowing in its own colour, never by changing its albedo.
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uLameSilk * lameT.r * lameT.g * uLameGlow;')
+        .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\nmaterial.clearcoat *= 1.0 - lameT.r;\n#endif');
+    };
+    m.customProgramCacheKey = () => 'oni-lame-1';
+    return m;
+  };
+  materials.lameA = lameMaterial('silk');
+  const hairU = materials.hairUniforms = {
+    uTime: { value: 0 }, uSway: { value: 1 }, uGust: { value: 0 }, uLag: { value: 0 }, uHairSpec: { value: 1 },
+    uHairKey: { value: new THREE.Vector3(-0.42, 0.62, 0.66) }, uHairRim: { value: new THREE.Vector3(0.1, 0.25, -0.96) },
+    uHairKeyCol: { value: new THREE.Color(1, 0.86, 0.7) }, uHairRimCol: { value: new THREE.Color(0.7, 0.82, 1) },
+  };
+  materials.hair = hairMaterial(hairU, { map: hairMaps(), quality });
+  // Silk for the hanging cords and tassels: its glow answers the kick and the voice.
+  materials.cord = new THREE.MeshPhysicalMaterial({ color: 0x7a1420, roughness: 0.66, sheen: 0.6, sheenRoughness: 0.6, sheenColor: 0xd76863, envMapIntensity: 0.3, emissive: 0x7a1420, emissiveIntensity: 0.04 });
+  return materials;
+}
 
-  // Deep cloth body and a convex, articulated cuirass. Gold borders are deliberately
-  // fine: the mask and its mouth retain the largest areas of light in the portrait.
-  const cloth = mesh(body, new THREE.SphereGeometry(1, 28, 18), black, 0, -0.67, -0.12);
-  cloth.scale.set(1.3, 1.45, 0.54);
-  for (let row = 0; row < 9; row++) {
-    const w = 2.32 - row * 0.045;
-    const y = 0.46 - row * 0.28;
-    const cols = Array.from({ length: 11 }, (_, i) => i - 5)
-      .filter(col => !(Math.abs(col) < 2 && row < 4) && Math.abs(col * .177) <= w * .46);
-    const slots = laceSlots(w, cols, .177, .055);
-    const plateZ = .31 + row * .006;
-    mesh(body, band(w - .025, .28, .025, .16, .055), lining, 0, y - .018, plateZ - .024);
-    mesh(body, band(w, .258, .055, .16, .055, slots), row % 3 === 2 ? black : lacquer, 0, y, plateZ);
-    mesh(body, band(w + .008, .012, .014, .16, .055), gold, 0, y - .12, plateZ + .031);
-    eyelets(body, slots, gold, w, .16, y, plateZ + .032);
-    // Small rivets and paired lacing cells, with a clear ceremonial center panel.
-    for (const col of cols) {
-      const x = col * 0.177;
-      const cy = .055 * (x / (w / 2)) ** 2;
-      const z = plateZ + .034 + .16 * (1 - (x / (w / 2)) ** 2);
-      for (const dx of [-0.026, 0.026]) {
-        cord(body, [[x + dx, y + .079 + cy, z - .009], [x + dx * .65, y + cy, z + .021],
-          [x - dx, y - .081 + cy, z - .009]], thread, .009, 7);
-      }
-    }
+export function buildArmor({ body, head, materials, quality = null }) {
+  const { black, gold, giltPolished, trim, core, cloth, lameA, hair, cord: silk } = materials;
+  const fx = quality?.fx ?? 2;
+  const movers = [], keep = [], shoulders = [], tassels = [];
+
+  // Cloth body, a neck, a lacquered collar with a gilt edge and the solid breast plate (munaita).
+  const torso = mesh(body, new THREE.SphereGeometry(1, 28, 18), cloth, 0, -0.67, -0.12);
+  torso.scale.set(1.5, 1.45, 0.56); torso.userData.noCast = true;
+  mesh(body, new THREE.CylinderGeometry(0.31, 0.37, 0.8, 24), cloth, 0, 0.95, -0.08).userData.noCast = true;
+  mesh(body, new THREE.CylinderGeometry(0.4, 0.5, 0.36, 32), black, 0, 0.64, -0.06).userData.noCast = true;
+  mesh(body, new THREE.TorusGeometry(0.415, 0.02, 6, 40).rotateX(Math.PI / 2), gold, 0, 0.81, -0.06).userData.noShadow = true;
+  mesh(body, band(1.46, 0.2, 0.04, 0.24, 0.03), black, 0, 0.56, 0.33).userData.noCast = true;
+  mesh(body, band(1.48, 0.016, 0.016, 0.24, 0.03), gold, 0, 0.665, 0.355).userData.noShadow = true;
+  // The cuirass: laced lames bowed like a barrel and drawn in toward the waist.
+  for (let row = 0; row < 7; row++) {
+    const w = 2.24 - row * 0.07;
+    mesh(body, lameGeometry(w, 0.275, 0.30, 0.05, Math.round(w / 0.06)), lameA, 0, 0.36 - row * 0.255, 0.30 + row * 0.004).userData.noCast = true;
   }
 
-  // Raised leather collar with gilt edge and two folded cloth lapels.
-  mesh(body, new THREE.CylinderGeometry(0.38, 0.48, 0.38, 32), black, 0, 0.64, -0.06);
-  const collar = mesh(body, new THREE.TorusGeometry(0.415, 0.022, 6, 40), gold, 0, 0.80, -0.06);
-  collar.rotation.x = Math.PI / 2;
-  for (const side of [-1, 1]) {
-    const lapel = mesh(body, frontGeometry([[0.2, 0.59], [0.57, 0.66], [0.91, 0.36],
-      [0.45, 0.13]], 0.08, 0.025, side < 0), black, 0, 0, 0.42);
-    cord(body, [[side * 0.27, 0.58, 0.51], [side * 0.44, 0.25, 0.59],
-      [side * 0.85, 0.39, 0.53]], gold, 0.018, 14);
-    // Knotted agemaki loops under the armor fastening.
-    cord(body, [[side * 0.83, 0.52, 0.54], [side * 0.98, 0.62, 0.57],
-      [side * 1.04, 0.46, 0.58], [side * 0.82, 0.46, 0.59],
-      [side * 0.75, 0.62, 0.56], [side * 0.83, 0.52, 0.54]], thread, 0.022, 26);
-  }
-
-  // Broad hanging o-sode. Each row curls at its corners instead of reading as a box.
+  // O-sode: a crest plate over six laced lames, turned to wrap the shoulder.
   for (const side of [-1, 1]) {
     const g = new THREE.Group();
-    g.position.set(side * 1.62, 0.37, -0.04);
-    g.rotation.z = -side * 0.11;
+    g.position.set(side * 1.56, 0.4, -0.02);
+    g.rotation.set(-0.1, side * 0.42, -side * 0.1);
     g.scale.setScalar(1.12);
-    body.add(g); movers.push(g); shoulders.push({ group: g, side });
-    const sleeve = mesh(g, new THREE.SphereGeometry(1, 20, 14), black, side * 0.05, -0.85, -0.16);
-    sleeve.scale.set(0.54, 1.20, 0.46);
+    body.add(g); movers.push(g); shoulders.push({ group: g, side, spring: new Spring({ stiffness: 90, damping: 9 }) });
+    mesh(g, band(1.22, 0.17, 0.045, 0.26, 0.05), black, 0, 0.16, 0.2);
+    mesh(g, band(1.24, 0.016, 0.016, 0.26, 0.05), gold, 0, 0.25, 0.225).userData.noShadow = true;
+    mesh(g, band(1.08, 0.008, 0.01, 0.26, 0.05), trim, 0, 0.105, 0.232).userData.noShadow = true;
+    blossom(g, gold, 0, 0.165, 0.2 + 0.26 + 0.035, 1.1, 5);
+    for (const x of [-0.42, 0.42]) blossom(g, gold, x, 0.175, 0.2 + 0.26 * (1 - (x / 0.61) ** 2) + 0.033, 0.6, 5);
     for (let row = 0; row < 6; row++) {
-      const y = 0.1 - row * 0.24;
-      const w = 1.24 - row * 0.035;
-      const z = 0.23 + row * 0.025;
-      const slots = laceSlots(w, [-3, -2, -1, 0, 1, 2, 3], .147, .15);
-      mesh(g, band(w - .018, .25, .028, .14, .15), lining, 0, y - .014, z - .018);
-      mesh(g, band(w, .225, .06, .14, .15, slots), row === 0 ? black : lacquer, 0, y, z);
-      mesh(g, band(w + .009, .014, .016, .14, .15), gold, 0, y - .105, z + .033);
-      if (row === 0) mesh(g, band(w - .11, .009, .011, .14, .15), trim, 0, y + .093, z + .037);
-      eyelets(g, slots, gold, w, .14, y, z + .034);
-      for (let col = -3; col <= 3; col++) {
-        const x = col * 0.147;
-        const curveY = 0.15 * (x / (w / 2)) ** 2;
-        const front = z + 0.14 * (1 - (x / (w / 2)) ** 2) + 0.034;
-        for (const dx of [-0.027, 0.027]) {
-          cord(g, [[x + dx, y + .079 + curveY, front - .009],
-            [x - dx, y + curveY, front + .02],
-            [x + dx, y - .081 + curveY, front - .009]], thread, .01, 7);
-        }
-      }
+      mesh(g, lameGeometry(1.24 - row * 0.02, 0.255, 0.26, 0.05, 20, 16), lameA, 0, -0.04 - row * 0.232, 0.2 + row * 0.012);
     }
-    // Gilt blossom fittings interrupt the repeated lacing in an intentional rhythm.
-    for (const x of [-0.5, 0.5]) {
-      for (let k = 0; k < 5; k++) {
-        const a = k / 5 * TAU;
-        const petal = mesh(g, new THREE.SphereGeometry(0.028, 7, 5), gold,
-          x + Math.cos(a) * 0.038, 0.08 + Math.sin(a) * 0.038, 0.43);
-        petal.scale.set(1, 1.6, 0.38); petal.rotation.z = a - Math.PI / 2;
-      }
-    }
+    mesh(g, band(1.16, 0.014, 0.014, 0.26, 0.05), gold, 0, -1.325, 0.3).userData.noShadow = true;
   }
 
-  // A ceremonial three-comma crest, hovering just above its gilt medallion.
-  const mon = new THREE.Group(); mon.position.set(0, -0.06, 0.66);
+  // A ceremonial three-comma crest on a gilt medallion: the scene's bass core.
+  const mon = new THREE.Group(); mon.position.set(0, -0.06, 0.675);
   body.add(mon); movers.push(mon);
-  mesh(mon, new THREE.CylinderGeometry(0.345, 0.36, 0.045, 48), materials.goldEngraved || gold).rotation.x = Math.PI / 2;
-  mesh(mon, new THREE.TorusGeometry(0.335, 0.026, 7, 64), gold, 0, 0, 0.04);
+  mesh(mon, new THREE.CylinderGeometry(0.345, 0.36, 0.045, 48).rotateX(Math.PI / 2), giltPolished);
+  mesh(mon, new THREE.TorusGeometry(0.335, 0.024, 8, 64), gold, 0, 0, 0.04).userData.noShadow = true;
   mesh(mon, new THREE.TorusGeometry(0.285, 0.008, 6, 60), core, 0, 0, 0.063);
   const tomoe = tomoeGeometry();
   for (let i = 0; i < 3; i++) mesh(mon, tomoe, black, 0, 0, 0.065).rotation.z = i / 3 * TAU;
-  // A restrained dark rebate grounds the mon in the cuirass; the three commas
-  // remain the only motif in its face, rather than another radial halo.
-  mesh(mon, new THREE.CylinderGeometry(.372, .372, .025, 40), lining, 0, 0, -.016).rotation.x = Math.PI / 2;
+  mesh(mon, new THREE.CylinderGeometry(0.372, 0.372, 0.025, 40).rotateX(Math.PI / 2), cloth, 0, 0, -0.016);
 
-  // Kabuto bowl: a shallow lacquer dome, radial gilt suji and a heavy rolled brim.
-  const dome = mesh(head, new THREE.SphereGeometry(0.85, 40, 20, 0, TAU, 0, Math.PI / 2), black, 0, 0.49, -0.06);
-  dome.scale.set(1, 0.86, 0.84);
-  for (let i = 0; i < 12; i++) {
-    const a = i / 12 * TAU;
-    const pts = [];
-    for (let j = 0; j <= 12; j++) {
-      const t = j / 12 * Math.PI / 2;
-      pts.push([Math.sin(t) * Math.cos(a) * 0.858,
-        0.49 + Math.cos(t) * 0.737, -0.06 + Math.sin(t) * Math.sin(a) * 0.721]);
-    }
-    cord(head, pts, gold, 0.011, 18);
-  }
-  mesh(head, new THREE.SphereGeometry(0.07, 16, 10), gold, 0, 1.225, -0.06).scale.set(1.1, 0.5, 1.1);
-  const brim = mesh(head, new THREE.TorusGeometry(0.85, 0.034, 8, 64), gold, 0, 0.49, -0.06);
-  brim.rotation.x = Math.PI / 2; brim.scale.y = 0.84;
-  // Front visor stays over the brows while the center crest rises between the oni horns.
-  mesh(head, band(1.59, 0.095, 0.19, 0.08, 0.035), lacquer, 0, 0.515, 0.50);
-  mesh(head, band(1.62, 0.018, 0.018, 0.08, 0.035), gold, 0, 0.467, 0.61);
-  // Maedate: a broad engraved crescent on a gilt boss.
-  const crescent = mesh(head, crescentGeometry(), materials.goldEngraved || gold, 0, 1.02, 0.66);
-  crescent.scale.set(1.14, 1.14, 1.4);
-  // Fine chased borders and radiating chisel marks break up the broad maedate
-  // with ornament cut to its curved silhouette, rather than another glowing slab.
-  const etching=materials.goldEtching=gold.clone();
-  etching.color.set(0x3f2a12);etching.roughness=.65;etching.metalness=.62;
-  const chasing=new THREE.Group();head.add(chasing);chasing.position.copy(crescent.position);chasing.scale.copy(crescent.scale);
-  cord(chasing,[[-.52,.29,.061],[-.37,.07,.061],[-.2,-.048,.061],[0,-.087,.061],[.2,-.048,.061],[.37,.07,.061],[.52,.29,.061]],etching,.0048,44);
-  cord(chasing,[[-.50,.30,.061],[-.30,.204,.061],[0,.175,.061],[.30,.204,.061],[.50,.30,.061]],etching,.004,40);
-  for(let i=-8;i<=8;i++){
-    const x=i*.05,low=-.055+.31*Math.pow(Math.abs(x)/.46,1.7);
-    cord(chasing,[[x,low,.061],[x*1.035,low+.031,.061]],etching,.0036,2);
-  }
-  mesh(head, new THREE.CylinderGeometry(0.11, 0.12, 0.05, 28), gold, 0, 0.93, 0.74).rotation.x = Math.PI / 2;
-  mesh(head, new THREE.SphereGeometry(0.075, 18, 12), gold, 0, 0.93, 0.77).scale.set(1, 1, 0.6);
-
-  // Sculpted keratin horns retain their sweep, with broken longitudinal growth
-  // grain instead of perfectly spaced horizontal bands of plastic-like gloss.
-  const hornMat = skinMaterial(new THREE.MeshPhysicalMaterial({ color: 0x211417, roughness: .52, metalness: .03,
-    clearcoat: .28, clearcoatRoughness: .5, vertexColors: true, envMapIntensity: .46 }),
-    { relief: 'skinNoise(vec3(vSkinPos.x * 9.0, vSkinPos.y * 3.5, vSkinPos.z * 9.0)) * 0.84 + skinNoise(vSkinPos * 17.0) * 0.16', scale: 10, bump: .010 });
-  // Cylindrical growth coordinates follow the whole bend and meet at the seam;
-  // world-axis noise made transverse stripes where the horns swept outward.
-  const hornSurface = hornMat.onBeforeCompile;
-  hornMat.onBeforeCompile = shader => {
-    hornSurface(shader);
-    shader.vertexShader = shader.vertexShader.replace('vSkinPos = position;',
-      'vSkinPos = vec3(cos(uv.x * 6.28318530718), uv.y, sin(uv.x * 6.28318530718));');
-  };
-  hornMat.customProgramCacheKey = () => 'oni-horn-growth-v2';
-  const hornGeo = hornGeometry();
-  mesh(head, hornGeo, hornMat).userData.noShadow = true;
-  const collarPath = chain([[0.54, 0.64, 0.15], [0.72, 0.8, 0.18]], [0.235, 0.215], 4);
-  const collarGeo = polygonize((x, y, z) => collarPath(Math.abs(x), y, z), {
-    min: [-1.02, 0.36, -0.12], max: [1.02, 1.06, 0.45], cell: 0.028, ao: { dist: 0.05 },
-  });
-  materials.hornCollar = new THREE.MeshStandardMaterial({ color: 0xc29446, metalness: 0.8, roughness: 0.38, vertexColors: true });
-  mesh(head, collarGeo, materials.hornCollar).userData.noShadow = true;
-
-  // Gilt horn tips and two engraved rings follow the horn's own sweep.
+  // --- Kabuto. The bowl: a lathe with thirty-two raised suji ribs, squashed front to back.
+  const BOWL_Y = 0.64, BOWL_Z = 0.02, SQ = 0.92;
   {
-    const hc = new THREE.CatmullRomCurve3([[.62, .7, .14], [1.02, .92, .18], [1.32, 1.3, .16], [1.36, 1.74, .1], [1.2, 2.08, .04], [.98, 2.26, 0]].map(p => new THREE.Vector3(...p)));
-    const hr = new THREE.CatmullRomCurve3([.21, .18, .14, .095, .045, .001].map((r, i) => new THREE.Vector3(r, i, 0)));
-    const tipGeo = [], ringGeo = [];
-    const steps = 18, sides = 14, t0 = .8;
-    const frames = hc.computeFrenetFrames(80, false);
-    const frameAt = (t) => Math.min(80, Math.round(t * 80));
-    for (const side of [-1, 1]) {
-      const pos = [], idx = [];
-      for (let j = 0; j <= steps; j++) {
-        const t = t0 + (1 - t0) * j / steps, p = hc.getPoint(t), r = hr.getPoint(t).x * 1.07 + .002, f = frameAt(t);
-        for (let k = 0; k <= sides; k++) {
-          const a = k / sides * TAU, n = frames.normals[f], b = frames.binormals[f];
-          pos.push((p.x + r * (Math.cos(a) * n.x + Math.sin(a) * b.x)) * side, p.y + r * (Math.cos(a) * n.y + Math.sin(a) * b.y), p.z + r * (Math.cos(a) * n.z + Math.sin(a) * b.z));
-          if (j < steps && k < sides) { const q = j * (sides + 1) + k; if (side > 0) idx.push(q, q + 1, q + sides + 1, q + 1, q + sides + 2, q + sides + 1); else idx.push(q, q + sides + 1, q + 1, q + 1, q + sides + 1, q + sides + 2); }
-        }
-      }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-      tipGeo.push(g);
-      for (const t of [.42, .62]) {
-        const p = hc.getPoint(t), tan = hc.getTangent(t), r = hr.getPoint(t).x * 1.04;
-        const ring = new THREE.TorusGeometry(r, .016, 6, 28);
-        ring.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), tan));
-        ring.translate(p.x, p.y, p.z);
-        if (side < 0) { ring.scale(-1, 1, 1); const ix = ring.index.array; for (let i = 0; i < ix.length; i += 3) { const tmp = ix[i]; ix[i] = ix[i + 1]; ix[i + 1] = tmp; } ring.computeVertexNormals(); }
-        ringGeo.push(ring);
-      }
+    const profile = [[0.93, -0.01], [0.925, 0.04], [0.88, 0.2], [0.78, 0.38], [0.62, 0.53], [0.42, 0.635], [0.2, 0.695], [0.03, 0.71]].map(([r, y]) => new THREE.Vector2(r, y));
+    const bowl = new THREE.LatheGeometry(new THREE.SplineCurve(profile).getPoints(18), 96);
+    const p = bowl.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      const rib = 1 + 0.02 * Math.pow(Math.abs(Math.cos(Math.atan2(x, z) * 16)), 6) * THREE.MathUtils.smoothstep(y, 0.0, 0.06) * (1 - THREE.MathUtils.smoothstep(y, 0.5, 0.68));
+      p.setXYZ(i, x * rib, y, z * rib * SQ);
     }
-    const gilt = materials.goldEngraved || gold;
-    mesh(head, mergeGeometries(tipGeo), gilt).userData.noShadow = true;
-    mesh(head, mergeGeometries(ringGeo.map(g => g.toNonIndexed ? g : g)), gilt).userData.noShadow = true;
+    bowl.rotateY(Math.PI);   // the lathe's seam goes to the back
+    bowl.computeVertexNormals();
+    mesh(head, bowl, black, 0, BOWL_Y, BOWL_Z);
+    mesh(head, new THREE.TorusGeometry(0.94, 0.026, 8, 96).rotateX(Math.PI / 2).scale(1, 1, SQ), gold, 0, BOWL_Y - 0.005, BOWL_Z).userData.noCast = true;
+    mesh(head, new THREE.CylinderGeometry(0.07, 0.1, 0.05, 20), gold, 0, BOWL_Y + 0.72, BOWL_Z).userData.noShadow = true;
+    mesh(head, new THREE.SphereGeometry(0.05, 14, 10), gold, 0, BOWL_Y + 0.76, BOWL_Z).userData.noShadow = true;
+  }
+  // Mabizashi: the peak. It reaches well past the brow so the key light throws its shadow across
+  // the forehead; its lacquered underside catches the flame from below.
+  {
+    const segs = 30, rows = 4, spread = 1.18, pos = [], uv = [], idx = [], edge = [];
+    for (let r = 0; r <= rows; r++) for (let i = 0; i <= segs; i++) {
+      const a = (i / segs * 2 - 1) * spread, f = r / rows;
+      const reach = 0.31 * Math.pow(Math.max(0, Math.cos(a * 1.12)), 0.6) + 0.02;
+      const rad = 0.9 + reach * f;
+      const x = Math.sin(a) * rad, y = BOWL_Y + 0.03 - reach * f * 0.08 - 0.015 * f * f, z = BOWL_Z + Math.cos(a) * rad * SQ;
+      pos.push(x, y, z); uv.push(i / segs, f);
+      if (r === rows) edge.push([x, y, z]);
+      if (r && i) { const b = r * (segs + 1) + i, q = b - segs - 1; idx.push(q - 1, b - 1, b, q - 1, b, q); }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx); g.computeVertexNormals();
+    mesh(head, g, materials.brim);
+    cord(head, edge, gold, 0.015, 60);
+    // Fukigaeshi: thin turn-backs at the ends of the peak, black lacquer with a gilt rim and crest.
+    for (const side of [-1, 1]) {
+      const f = new THREE.Group();
+      f.position.set(side * 0.93, BOWL_Y - 0.04, 0.4);
+      f.rotation.set(0, side * 0.9, -side * 0.1);
+      head.add(f);
+      mesh(f, band(0.36, 0.3, 0.022, 0.045, 0.02), black);
+      mesh(f, new THREE.TorusGeometry(0.15, 0.011, 6, 36).scale(1.1, 0.9, 1), gold, 0, 0, 0.06).userData.noShadow = true;
+      blossom(f, gold, 0, 0, 0.062, 1.15, 10);
+      mesh(f, new THREE.SphereGeometry(0.016, 10, 8), core, 0, 0, 0.082);
+    }
+  }
+  // Maedate: a polished crescent on a gilt boss, standing clear of the bowl.
+  const crescent = mesh(head, crescentGeometry(), giltPolished, 0, 1.13, 0.84);
+  crescent.scale.set(1.14, 1.14, 1.2); crescent.rotation.x = -0.1;
+  mesh(head, new THREE.CylinderGeometry(0.022, 0.03, 0.24, 10), gold, 0, 0.93, 0.87).userData.noShadow = true;
+  mesh(head, new THREE.CylinderGeometry(0.1, 0.11, 0.04, 28).rotateX(Math.PI / 2), gold, 0, 0.8, 0.875).userData.noShadow = true;
+  blossom(head, gold, 0, 0.8, 0.9, 1.5, 12);
+
+  // Horns: growth grain along their length (cylindrical coordinates follow the whole bend) and a
+  // cool fresnel edge so they separate from the sky.
+  const hornMat = materials.horn = skinMaterial(new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.46, metalness: 0,
+    clearcoat: 0.45, clearcoatRoughness: 0.35, vertexColors: true, envMapIntensity: 0.6 }),
+    { relief: 'bone', scale: 10, bump: 0.012, rim: { color: 0x9fc4ff, strength: 0.35, power: 2.6 }, specularAA: true,
+      extend(shader) { shader.vertexShader = shader.vertexShader.replace('vSkinPos = position;', 'vSkinPos = vec3(cos(uv.x * 6.28318530718), uv.y * 2.0, sin(uv.x * 6.28318530718));'); },
+      key: 'oni-horn-growth-3' });
+  mesh(head, hornGeometry(), hornMat);
+  mesh(head, hornSleeves(0.085, 0.2, 1.24, 1.07), gold).userData.noCast = true;
+  mesh(head, hornSleeves(0.8, 1, 1.07, 1.07, 18, 14), giltPolished).userData.noCast = true;
+  {
+    const hc = HORN_CURVE(), hr = HORN_RADIUS(), rings = [];
+    for (const side of [-1, 1]) for (const t of [0.085, 0.2, 0.42, 0.62]) {
+      const p = hc.getPoint(t), tan = hc.getTangent(t), r = hr.getPoint(t).x * (t < 0.3 ? (t < 0.1 ? 1.25 : 1.08) : 1.04);
+      const ring = new THREE.TorusGeometry(r, t < 0.3 ? 0.02 : 0.015, 6, 28);
+      ring.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), tan));
+      ring.translate(p.x, p.y, p.z);
+      if (side < 0) { ring.scale(-1, 1, 1); const ix = ring.index.array; for (let i = 0; i < ix.length; i += 3) { const tmp = ix[i]; ix[i] = ix[i + 1]; ix[i + 1] = tmp; } ring.computeVertexNormals(); }
+      rings.push(ring);
+    }
+    mesh(head, mergeGeometries(rings), gold).userData.noShadow = true;
+  }
+
+  // Shikoro: five flared laced lames round the back of the neck, reaching forward past the ears.
+  for (let row = 0; row < 5; row++) {
+    const wrap = 0.25, start = Math.PI / 2 - wrap, length = Math.PI + wrap * 2, radius = 0.97 + row * 0.12;
+    const m = mesh(head, arcLameGeometry(radius, 0.12, 0.215, start, length, Math.round(radius * length / 0.085), 48), lameA, 0, 0.52 - row * 0.185, -0.05);
+    m.userData.noCast = true;
   }
 
   // A katana rides across the back; its wrapped hilt rises over the left shoulder.
   {
     const k = new THREE.Group();
-    k.position.set(-1.34, .6, -.36);
-    k.rotation.set(-.18, 0, .64);
+    k.position.set(-1.5, 0.74, -0.44);
+    k.rotation.set(-0.18, 0, 0.64);
     body.add(k);
     // Tsuka-ito: black silk wrapped in diamonds over pale ray skin (a canvas texture in the app).
     let tex = null;
@@ -502,131 +534,70 @@ export function buildArmor({ body, head, materials }) {
       }
       tex = new THREE.CanvasTexture(wrap); tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(2, 1);
     }
-    const tsukaMat = new THREE.MeshStandardMaterial({ map: tex, color: tex ? 0xffffff : 0x2a2124, roughness: .8 });
-    const tsuka = mesh(k, new THREE.CylinderGeometry(.04, .046, .6, 16, 1), tsukaMat, 0, .37, 0);
-    tsuka.scale.set(1, 1, .78);
-    mesh(k, new THREE.CylinderGeometry(.044, .042, .05, 16), gold, 0, .69, 0).scale.set(1, 1, .8);
-    mesh(k, new THREE.SphereGeometry(.044, 14, 8, 0, TAU, 0, Math.PI / 2), gold, 0, .715, 0).scale.set(1, .5, .8);
-    mesh(k, new THREE.CylinderGeometry(.05, .05, .045, 16), gold, 0, .07, 0).scale.set(1, 1, .8);
-    const tsuba = mesh(k, new THREE.CylinderGeometry(.115, .115, .022, 32), black, 0, .035, 0);
-    tsuba.scale.set(1, 1, .86);
-    mesh(k, new THREE.TorusGeometry(.113, .007, 6, 40), gold, 0, .035, 0).rotation.x = Math.PI / 2;
-    for (const s of [-1, 1]) mesh(k, new THREE.SphereGeometry(.018, 10, 6), gold, 0, .34 + s * .05, s * .036).scale.set(.7, 1.8, .5);
-    // The lacquered scabbard mouth disappears behind the shoulder.
-    mesh(k, new THREE.CylinderGeometry(.05, .05, .5, 16), black, 0, -.24, 0).scale.set(1, 1, .7);
-    mesh(k, new THREE.CylinderGeometry(.053, .053, .035, 16), gold, 0, .0, 0).scale.set(1, 1, .72);
-    cord(k, [[.05, -.05, 0], [.12, -.16, .03], [.09, -.3, .05], [.03, -.36, .03]], silk, .012, 12);
+    const tsukaMat = new THREE.MeshStandardMaterial({ map: tex, color: tex ? 0xffffff : 0x2a2124, roughness: 0.8 });
+    mesh(k, new THREE.CylinderGeometry(0.04, 0.046, 0.6, 16, 1), tsukaMat, 0, 0.37, 0).scale.set(1, 1, 0.78);
+    mesh(k, new THREE.CylinderGeometry(0.044, 0.042, 0.05, 16), gold, 0, 0.69, 0).scale.set(1, 1, 0.8);
+    mesh(k, new THREE.SphereGeometry(0.044, 14, 8, 0, TAU, 0, Math.PI / 2), gold, 0, 0.715, 0).scale.set(1, 0.5, 0.8);
+    mesh(k, new THREE.CylinderGeometry(0.05, 0.05, 0.045, 16), gold, 0, 0.07, 0).scale.set(1, 1, 0.8);
+    mesh(k, new THREE.CylinderGeometry(0.115, 0.115, 0.022, 32), black, 0, 0.035, 0).scale.set(1, 1, 0.86);
+    mesh(k, new THREE.TorusGeometry(0.113, 0.007, 6, 40).rotateX(Math.PI / 2), gold, 0, 0.035, 0);
+    mesh(k, new THREE.CylinderGeometry(0.05, 0.05, 0.5, 16), black, 0, -0.24, 0).scale.set(1, 1, 0.7);
+    k.traverse(o => { o.userData.noCast = true; });
   }
 
-  // Fukigaeshi: folded-back flaps at the temples, black lacquer, gilt border and a gold mon.
+  // Hair: strand cards over each shoulder. They are kept out of the static merge (the vertex
+  // stage needs their own attributes) and cast the soft shadow of the mane onto the sode.
   for (const side of [-1, 1]) {
-    const f = new THREE.Group();
-    f.position.set(side * 0.86, 0.52, 0.36);
-    f.rotation.set(0, side * 0.95, side * -0.08);
-    f.scale.setScalar(1.3);
-    head.add(f);
-    mesh(f, band(0.44, 0.36, 0.06, 0.05, 0.02), black, 0, 0, 0);
-    mesh(f, new THREE.TorusGeometry(0.2, 0.014, 6, 40), gold, 0, 0, 0.06).scale.set(1.08, 0.88, 1);
-    mesh(f, new THREE.CylinderGeometry(0.1, 0.1, 0.02, 28), gold, 0, 0, 0.075).rotation.x = Math.PI / 2;
-    for (let k = 0; k < 12; k++) {
-      const a = (k / 12) * TAU;
-      const petal = mesh(f, new THREE.SphereGeometry(0.03, 8, 6), gold, Math.cos(a) * 0.07, Math.sin(a) * 0.07, 0.09);
-      petal.scale.set(0.55, 1.4, 0.5);
-      petal.rotation.z = a - Math.PI / 2;
-    }
-    mesh(f, new THREE.SphereGeometry(0.03, 10, 8), core, 0, 0, 0.1);
-  }
-
-  // Shikoro: splayed, nested back-neck guards, visible around the hair and ears.
-  let shikoroMats = null;
-  // The lames flare outward row by row and wrap forward past the ears, so the helmet frames
-  // the mask in the classic bell silhouette; each row is laced and edged in gold.
-  for (let row = 0; row < 5; row++) {
-    const radius = 0.82 + row * 0.09;
-    const y = 0.37 - row * 0.2;
-    const wrap = 0.12, start = Math.PI / 2 - wrap, len = Math.PI + wrap * 2;
-    const plate = new THREE.CylinderGeometry(radius, radius + 0.1, 0.225, 56, 1, true, start, len);
-    shikoroMats ||= [lacquer.clone(), black.clone()].map((m) => { m.side = THREE.DoubleSide; return m; });
-    mesh(head, plate, shikoroMats[row % 2], 0, y, -0.09).userData.noShadow = true;
-    const rim = [], top = [];
-    for (let j = 0; j <= 40; j++) {
-      const a = start + j / 40 * len;
-      rim.push([Math.sin(a) * (radius + 0.102), y - 0.112, -0.09 + Math.cos(a) * (radius + 0.102)]);
-    }
-    cord(head, rim, gold, 0.015, 48);
-    // Paired lacing down each lame.
-    for (let j = 1; j < 14; j++) {
-      const a = start + j / 14 * len, r0 = radius + 0.025, r1 = radius + 0.085;
-      for (const da of [-0.025, 0.025]) {
-        cord(head, [[Math.sin(a + da) * r0, y + 0.085, -0.09 + Math.cos(a + da) * r0],
-          [Math.sin(a - da) * (r0 + r1) / 2, y, -0.09 + Math.cos(a - da) * (r0 + r1) / 2],
-          [Math.sin(a + da) * r1, y - 0.085, -0.09 + Math.cos(a + da) * r1]], thread, 0.008, 6);
-      }
-    }
-    // Gilt rivets at the ends of the top lame (the fukigaeshi turn-backs).
-    if (row === 0) for (const e of [start + 0.04, start + len - 0.04]) {
-      mesh(head, new THREE.SphereGeometry(0.03, 10, 8), gold, Math.sin(e) * (radius + 0.06), y + 0.02, -0.09 + Math.cos(e) * (radius + 0.06));
-    }
-  }
-
-  // Twelve darker underlocks carry the volume, with separated roots tucked under
-  // the helmet. The outer locks follow their sweep without becoming a comb.
-  for (const side of [-1, 1]) {
-    const locks = [];
-    for (let i = 0; i < 12; i++) {
-      const u = i / 11, x0 = side * (.63 + .28 * u), y0 = .445 - .1 * u, z0 = .16 - .53 * u;
-      const len = 1.64 + .23 * Math.sin(i * 2.3) - u * .08, bend = .075 * Math.sin(i * 1.7);
-      locks.push(lockGeometry([[x0, y0, z0], [x0 + side * (.15 + .14 * u + bend), y0 - len * .22, z0 + .10],
-        [x0 + side * (.31 + .23 * u + bend), y0 - len * .48, z0 + .23],
-        [x0 + side * (.29 + .20 * u + .09 * Math.cos(i * 1.7)), y0 - len * .76, z0 + .34],
-        [x0 + side * (.20 + .11 * u + .13 * Math.sin(i * 1.2)), y0 - len, z0 + .40]],
-      .1 + .03 * (.5 + .5 * Math.sin(i * 2.1)), .055, 18, 6, i / 12, .58 + .08 * (i % 3) / 2));
-    }
-    const lockGeo = mergeGeometries(locks);
-    for (const lock of locks) lock.dispose();
-    const under = mesh(head, lockGeo, hair);
-    under.userData.noShadow = true;
-    keep.push(under);
-  }
-  for (const side of [-1, 1]) {
-    const h = mesh(head, hairGeometry(side, 84, side > 0 ? 7 : 19), hair);
-    h.userData.noShadow = true;
+    const h = mesh(head, hairGeometry(side, fx), hair);
+    h.userData.noMerge = true; h.frustumCulled = false;
     keep.push(h);
   }
 
-  // Red silk cords with agemaki knots and tassels hang down the chest from the collar.
+  // Silk cords from the collar end in tassels that swing as pendulums.
   for (const side of [-1, 1]) {
-    cord(body, [[side * 0.36, 0.66, 0.5], [side * 0.48, 0.42, 0.66], [side * 0.56, 0.18, 0.7]], silk, 0.026, 18);
-    const t = tassel(body, silk, gold, 0.36);
-    t.position.set(side * 0.57, 0.14, 0.72);
-    tassels.push({ group: t, side });
+    cord(body, [[side * 0.36, 0.66, 0.44], [side * 0.5, 0.5, 0.57], [side * 0.62, 0.4, 0.62]], silk, 0.014, 14);
+    const t = tassel(body, silk, gold, 0.3);
+    t.position.set(side * 0.63, 0.37, 0.64);
+    tassels.push({ group: t, side, spring: new Spring({ stiffness: 34, damping: 3.2 }) });
     movers.push(t);
   }
-  // A short center cord drops from the collar to the mon.
-  cord(body, [[0, 0.62, 0.55], [0, 0.42, 0.68], [0, 0.3, 0.7]], silk, 0.02, 10);
 
-  if (shikoroMats) materials.shikoro = shikoroMats;
+  const gust = new Spring({ stiffness: 38, damping: 5 });
+  const MON_Z = mon.position.z, lame = materials.lameUniforms, hairU = materials.hairUniforms;
+  let lastYaw = 0, yawRate = 0;
   return {
     movers,
     keep,
-    update(dt, t, audio, perf) {
-      const awake = 1 - perf.sleep;
-      thread.emissive.copy(thread.color);
-      thread.emissiveIntensity = (.035 + audio.beat * .24 + audio.mid * .08) * perf.dim;
+    update(dt, t, audio, perf, kick, headYaw = 0) {
+      const awake = 1 - perf.sleep, f = kick.flash, dim = perf.dim;
+      const nod = Number.isFinite(perf.nod) ? Math.max(-1, Math.min(1, perf.nod)) : 0;
+      lame.glow.value = (0.02 + f * 0.13 + audio.mid * 0.03) * dim;
+      silk.emissiveIntensity = (0.04 + f * 0.5 + kick.vox * 0.25) * dim;
       mon.scale.setScalar(1 + audio.bass * 0.065 + audio.beat * 0.045);
-      mon.position.z = 0.66 + audio.sub * 0.055;
-      for (let i = 0; i < shoulders.length; i++) {
-        const s = shoulders[i];
-        s.group.position.y = 0.37 + perf.breathe * 0.012 + audio.sub * 0.028;
-        const nod = Number.isFinite(perf.nod) ? Math.max(-1, Math.min(1, perf.nod)) : 0;
-        s.group.rotation.z = s.side * (-0.11 + audio.sub * 0.025 + nod * 0.035);
+      mon.position.z = MON_Z + audio.sub * 0.055;
+      // Each kick lands on one shoulder, then the other; the plates ring on their springs.
+      if (perf.beatHit && awake > 0.5) {
+        shoulders[kick.count & 1].spring.kick(1.6);
+        gust.kick(1.2 + audio.bass);
+        for (const tz of tassels) tz.spring.kick(tz.side * 1.4);
       }
-      hairUniforms.uTime.value = t;
-      hairUniforms.uSway.value = 0.35 + 0.65 * awake + audio.bass * 0.4;
+      for (let i = 0; i < shoulders.length; i++) {
+        const s = shoulders[i], bounce = s.spring.update(dt);
+        s.group.position.y = 0.4 + perf.breathe * 0.012 + audio.sub * 0.026 + bounce * 0.03 - perf.sleep * 0.03;
+        s.group.rotation.z = s.side * (-0.1 + audio.sub * 0.025 + nod * 0.035 + bounce * 0.03 + perf.sleep * 0.04);
+      }
+      // The hair hangs back against a turn of the head and is thrown by each kick.
+      const rate = dt > 0 ? (headYaw - lastYaw) / dt : 0;
+      lastYaw = headYaw; yawRate += (rate - yawRate) * Math.min(1, dt * 6);
+      hairU.uTime.value = t;
+      hairU.uSway.value = 0.35 + 0.65 * awake + audio.bass * 0.4;
+      hairU.uGust.value = gust.update(dt) * awake;
+      hairU.uLag.value = headYaw * 0.55 + Math.max(-0.3, Math.min(0.3, yawRate * 0.07));
+      hairU.uHairSpec.value = (0.75 + f * 0.5) * (0.35 + 0.65 * dim);
       for (let i = 0; i < tassels.length; i++) {
-        const tz = tassels[i];
-        tz.group.rotation.z = Math.sin(t * 1.3 + i * 1.7) * 0.06 + audio.beat * 0.05 * tz.side;
-        tz.group.rotation.x = Math.sin(t * 0.9 + i) * 0.04 - audio.sub * 0.05;
+        const tz = tassels[i], swing = tz.spring.update(dt);
+        tz.group.rotation.z = swing * 0.1 + Math.sin(t * 1.3 + i * 1.7) * 0.025;
+        tz.group.rotation.x = Math.sin(t * 0.9 + i) * 0.03 - audio.sub * 0.05 - Math.abs(swing) * 0.04;
       }
     },
   };

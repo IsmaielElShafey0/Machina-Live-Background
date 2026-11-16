@@ -1,13 +1,26 @@
 {
   "id": "oni",
   "name": "Oni: Midnight Kagura",
-  "description": "A lacquered warrior spirit chants beneath a lunar spectrum, among shrine lanterns and drifting sakura.",
+  "description": "A lacquered samurai-oni spirit chants before a giant moon, among shrine lanterns and falling maple leaves.",
   "author": "Machina",
-  "hud": { "title": "ONI", "tag": "// KAGURA", "vocal": "CHANTING" },
+  "hud": { "title": "ONI", "tag": "// KAGURA", "vocal": "CHANTING", "font": "serif" },
   "defaultPalette": "crimson",
   "palettes": [
-    { "id": "crimson", "name": "Crimson Shrine", "primary": "#58eee7", "secondary": "#ed5946", "accent": "#f4c56f", "lacquer": "#8d101b", "metal": "#c29446", "hair": "#b9c6cf" },
-    { "id": "ghost", "name": "Ghost Blue", "primary": "#9fddff", "secondary": "#428bd5", "accent": "#d5e9ff", "lacquer": "#101c2a", "metal": "#8dacc4", "hair": "#d7e8f2" },
-    { "id": "gold", "name": "Gold Lacquer", "primary": "#ca94ff", "secondary": "#e9af48", "accent": "#ffda83", "lacquer": "#171019", "metal": "#dca953", "hair": "#9895b2" }
+    { "id": "crimson", "name": "Crimson Shrine", "primary": "#58eee7", "secondary": "#ed5946", "accent": "#f4c56f",
+      "lacquer": "#971119", "wear": "#e2613a", "plate": "#0d0e12", "silk": "#7d1420", "metal": "#e0b060", "hair": "#e6eaee",
+      "torii": "#6e1a1c", "lantern": "#ffb46a", "leaves": "#b3261a", "petals": "#d2452a", "moon": "#dfeee8", "fog": "#11303a", "sky": "#3d5969",
+      "shadows": "#12343a", "highlights": "#ffd9b0" },
+    { "id": "ghost", "name": "Ghost Blue", "primary": "#9fddff", "secondary": "#428bd5", "accent": "#d5e9ff",
+      "lacquer": "#27384f", "wear": "#9db6cf", "plate": "#0b0f17", "silk": "#2f5288", "metal": "#aebfd0", "hair": "#f1f6fa",
+      "torii": "#1b2740", "lantern": "#cfe4ff", "leaves": "#9fb4cf", "petals": "#dfeaf5", "moon": "#eef6ff", "fog": "#12263c", "sky": "#3b5f8f", "wood": "#141c28",
+      "shadows": "#10284a", "highlights": "#d6e8ff" },
+    { "id": "gold", "name": "Gold Lacquer", "primary": "#ca94ff", "secondary": "#e9af48", "accent": "#ffda83",
+      "lacquer": "#2b0e12", "wear": "#d9a441", "plate": "#110c0c", "silk": "#7a531c", "metal": "#e6b455", "hair": "#dcd7e6",
+      "torii": "#1a120e", "lantern": "#ffc978", "leaves": "#c99a2a", "petals": "#e3b53a", "moon": "#ffe9c4", "fog": "#241a2c", "sky": "#59406e", "wood": "#1f1820",
+      "shadows": "#2a1838", "highlights": "#ffd890" },
+    { "id": "blood", "name": "Blood Moon", "primary": "#ff5a3c", "secondary": "#ff9a4a", "accent": "#ffd9a0",
+      "lacquer": "#14151b", "wear": "#8a8f9c", "plate": "#0b0b0e", "silk": "#7a1418", "metal": "#c79a5a", "hair": "#e9e6e2",
+      "torii": "#4a0f10", "lantern": "#ff8a4a", "leaves": "#6a1410", "petals": "#a3241a", "moon": "#ff7a55", "fog": "#2a1210", "sky": "#6a2a22", "wood": "#1c1212",
+      "shadows": "#30100c", "highlights": "#ffc9a0" }
   ]
 }

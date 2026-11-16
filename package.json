@@ -1,7 +1,7 @@
 {
   "name": "machina",
   "productName": "Machina",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Audio-reactive live wallpaper for Windows: singing characters in animated worlds",
   "main": "src/main/main.js",
   "private": true,
@@ -17,7 +17,8 @@
     "build:thumbs": "node scripts/make-thumbs.js",
     "dist": "electron-builder --win nsis --x64",
     "dist:dir": "electron-builder --win dir --x64",
-    "pack:wallpaper": "node scripts/pack-wallpaper.js"
+    "pack:wallpaper": "node scripts/pack-wallpaper.js",
+    "test": "node --test --test-timeout=60000 scripts/tests/*.test.js"
   },
   "dependencies": {
     "koffi": "^3.3.2",
@@ -68,6 +69,10 @@
       {
         "from": "bin/machina-loopback.exe",
         "to": "bin/machina-loopback.exe"
+      },
+      {
+        "from": "bin/machina-nowplaying.exe",
+        "to": "bin/machina-nowplaying.exe"
       },
       {
         "from": "docs/WALLPAPERS.md",

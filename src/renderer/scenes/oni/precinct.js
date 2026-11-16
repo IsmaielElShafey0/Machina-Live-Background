@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { glowTexture } from '../../core/glow.js';
+import { glowTexture, GlowField } from '../../core/glow.js';
 
 // Distant pagodas [x, z, scale], built in world.js; the outer pairs only show on wider screens.
 export const PAGODAS = [[-5.6, -8.5, 1.1], [6.2, -9.5, 1.25], [-2.8, -11, 0.9], [3.4, -12, 0.8], [-12.5, -12.5, 1.25], [13.2, -13.5, 1.35], [-19.5, -15, 1.45], [20, -16, 1.5]];
@@ -105,11 +105,9 @@ export class Precinct {
         }
       }
     }
-    this.eaveData = spots;
-    this.eaves = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8).scale(1, 1.3, 1), new THREE.MeshBasicMaterial({ toneMapped: false }), spots.length);
-    this.eaves.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(spots.length * 3), 3);
-    const d = new THREE.Object3D();
-    spots.forEach((p, i) => { d.position.set(p.x, p.y, p.z); d.scale.setScalar(p.s); d.updateMatrix(); this.eaves.setMatrixAt(i, d.matrix); });
+    // One soft light each, flashed on the GPU a little after the precinct, tier by tier.
+    this.eaves = new GlowField(spots.length, { size: 1, flash: 1.1, flicker: 0.15, core: 0.3, minPixels: 2 });
+    spots.forEach((p, i) => this.eaves.set(i, [p.x, p.y, p.z], 0xffffff, { size: p.s * 4.5, delay: 0.18 + p.k * 0.05, level: 0.55 }));
     this.group.add(this.eaves);
   }
 
@@ -135,10 +133,10 @@ export class Precinct {
     this.gates = [];
     const perSide = 14;
     for (const side of [-1, 1]) for (let k = 0; k < perSide; k++) {
-      // The path leaves the great torii and bends outward, so the tunnel sweeps toward the
-      // edges of the frame instead of hiding behind the first gate.
-      const z = -4.75 - k * 0.8, x = side * (3.78 + 0.06 * k + 0.034 * k * k);
-      this.gates.push({ x, z, side, k, ry: Math.atan2(-side * (0.06 + 0.068 * k), 0.8) });
+      // Each tunnel climbs a gentle slope straight away from the viewer, so the camera looks down
+      // its mouth: the gates nest inside one another and the kick's light runs into the distance.
+      const x = side * (7.3 + 0.38 * k + 0.012 * k * k), z = -7.4 - k * 0.98;
+      this.gates.push({ x, z, side, k, lift: k * 0.1, ry: Math.atan2(-x, 8.75 - z) });
     }
     const n = this.gates.length;
     this.gateGlow = new THREE.InstancedBufferAttribute(new Float32Array(n).fill(1), 1);
@@ -150,7 +148,7 @@ export class Precinct {
     this.blackGates = new THREE.InstancedMesh(blackGeo, this.blackMat, n);
     const d = new THREE.Object3D();
     this.gates.forEach((g, i) => {
-      d.position.set(g.x, GROUND + 0.05, g.z); d.rotation.set(0, g.ry, 0); d.scale.setScalar(1 - g.k * 0.012); d.updateMatrix();
+      d.position.set(g.x, GROUND + 0.05 + g.lift, g.z); d.rotation.set(0, g.ry, 0); d.scale.setScalar(1 - g.k * 0.012); d.updateMatrix();
       this.redGates.setMatrixAt(i, d.matrix); this.blackGates.setMatrixAt(i, d.matrix);
     });
     this.group.add(this.redGates, this.blackGates);
@@ -164,7 +162,7 @@ export class Precinct {
     this.hanging = new THREE.InstancedMesh(paper, this.paperMat, this.gates.length);
     this.hanging.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.gates.length * 3), 3);
     this.gates.forEach((g, i) => {
-      d.position.set(g.x, GROUND + 2.85, g.z); d.rotation.set(0, g.ry, 0); d.scale.setScalar(1); d.updateMatrix();
+      d.position.set(g.x, GROUND + 2.85 + g.lift, g.z); d.rotation.set(0, g.ry, 0); d.scale.setScalar(1); d.updateMatrix();
       this.hanging.setMatrixAt(i, d.matrix);
     });
     this.group.add(this.hanging);
@@ -188,9 +186,9 @@ export class Precinct {
     this.windows = new THREE.InstancedMesh(new THREE.BoxGeometry(0.17, 0.15, 0.17), this.windowMat, this.paths.length);
     this.windows.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.paths.length * 3), 3);
     this.paths.forEach((p, i) => {
-      d.position.set(p.x, GROUND, p.z); d.rotation.set(0, p.g.ry, 0); d.scale.setScalar(1.15); d.updateMatrix();
+      d.position.set(p.x, GROUND + p.g.lift, p.z); d.rotation.set(0, p.g.ry, 0); d.scale.setScalar(1.15); d.updateMatrix();
       this.stones.setMatrixAt(i, d.matrix);
-      d.position.y = GROUND + 0.73 * 1.15; d.updateMatrix();
+      d.position.y = GROUND + p.g.lift + 0.73 * 1.15; d.updateMatrix();
       this.windows.setMatrixAt(i, d.matrix);
     });
     this.group.add(this.stones, this.windows, this.halos);
@@ -279,11 +277,11 @@ export class Precinct {
     this.spiritEdge.set(p.primary).lerp(new THREE.Color(p.secondary), 0.5).multiplyScalar(0.6 * g);
     this.wispU.uCore.value.copy(this.spirit).lerp(new THREE.Color(1, 1, 1), 0.35);
     this.wispU.uEdge.value.copy(this.spiritEdge);
-    this.redMat.color.set(p.torii || '#64121a');
-    this.redMat.emissive.set(p.torii || '#64121a').multiplyScalar(0.4);
+    this.redMat.color.set(p.torii || '#6e1a1c');
+    this.redMat.emissive.set(p.torii || '#6e1a1c').multiplyScalar(0.5);
   }
 
-  setPixelScale(h) { this.wispU.uScale.value = 160 * h / 1080; }
+  setPixelScale(h) { this.wispU.uScale.value = 160 * h / 1080; this.eaves.setPixelScale(h); }
 
   update(dt, t, audio, perf, kick, camera) {
     const dim = perf.dim, w = this.warm, d = this._d ??= new THREE.Object3D();
@@ -301,7 +299,7 @@ export class Precinct {
     const q = camera ? camera.quaternion : null;
     for (let i = 0; i < this.gates.length; i++) {
       const g = this.gates[i], f = kick.at(t, 0.04 + g.k * 0.055), fade = 1 - g.k * 0.045;
-      d.position.set(g.x, GROUND + 2.85, g.z + 0.05); if (q) d.quaternion.copy(q); d.scale.setScalar(0.95 + f * 0.35); d.updateMatrix();
+      d.position.set(g.x, GROUND + 2.85 + g.lift, g.z + 0.05); if (q) d.quaternion.copy(q); d.scale.setScalar(0.95 + f * 0.35); d.updateMatrix();
       this.halos.setMatrixAt(i, d.matrix);
       this.color.copy(w).multiplyScalar((0.12 + f * 0.45) * dim * fade);
       this.halos.setColorAt(i, this.color);
@@ -311,7 +309,7 @@ export class Precinct {
       this.color.copy(w).multiplyScalar((0.45 + f * 1.4 + 0.05 * Math.sin(t * 9 + i)) * dim * fade);
       this.windows.setColorAt(i, this.color);
       const j = this.gates.length + i;
-      d.position.set(p.x, GROUND + 0.84, p.z + 0.1); if (q) d.quaternion.copy(q); d.scale.setScalar(0.8 + f * 0.3); d.updateMatrix();
+      d.position.set(p.x, GROUND + p.g.lift + 0.84, p.z + 0.1); if (q) d.quaternion.copy(q); d.scale.setScalar(0.8 + f * 0.3); d.updateMatrix();
       this.halos.setMatrixAt(j, d.matrix);
       this.color.copy(w).multiplyScalar((0.1 + f * 0.4) * dim * fade);
       this.halos.setColorAt(j, this.color);
@@ -340,7 +338,7 @@ export class Precinct {
       const l = this.sky[i];
       const y = -0.5 + ((l.y0 + t * l.sp) % 12);
       const fadeIn = Math.min(1, (y + 0.5) / 1.5) * Math.min(1, (11.5 - y) / 2.5);
-      d.position.set(l.x + Math.sin(t * 0.3 + l.sway) * 0.4, y, l.z); d.quaternion.identity(); d.rotation.set(0, 0, Math.sin(t * 0.5 + l.sway) * 0.08); d.scale.setScalar(l.s); d.updateMatrix();
+      d.position.set(l.x * (this.squeeze ?? 1) + Math.sin(t * 0.3 + l.sway) * 0.4, y, l.z); d.quaternion.identity(); d.rotation.set(0, 0, Math.sin(t * 0.5 + l.sway) * 0.08); d.scale.setScalar(l.s); d.updateMatrix();
       this.skyMesh.setMatrixAt(i, d.matrix);
       const f = kick.at(t, l.delay), b = (0.55 + f * 0.9 + 0.12 * Math.sin(t * 7 + i * 3)) * dim * fadeIn;
       this.color.copy(w).multiplyScalar(b);
@@ -352,13 +350,12 @@ export class Precinct {
     }
     this.skyMesh.instanceMatrix.needsUpdate = this.skyMesh.instanceColor.needsUpdate = true;
     this.skyHalo.instanceMatrix.needsUpdate = this.skyHalo.instanceColor.needsUpdate = true;
-    for (let i = 0; i < this.eaveData.length; i++) {
-      const e = this.eaveData[i], f = kick.at(t, 0.18 + e.k * 0.05);
-      this.color.copy(w).multiplyScalar((0.55 + f * 1.2) * dim);
-      this.eaves.setColorAt(i, this.color);
-    }
-    this.eaves.instanceColor.needsUpdate = true;
+    if (this._kick !== kick) { this._kick = kick; this.eaves.follow(kick); }
+    this.eaves.update(t, dim, w);
   }
+
+  // Portrait screens are narrow: gather the sky lanterns over the performer.
+  setView(view) { this.squeeze = (view.fit ?? 1) > 1.15 ? 0.28 : 1; }
 
   debug(flags) {
     if (flags.has('nodust')) this.wisps.visible = false;

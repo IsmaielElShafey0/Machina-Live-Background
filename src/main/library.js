@@ -50,6 +50,44 @@ const LIVELY_TYPES = { 1: 'web', 2: 'web', 7: 'video', 8: 'image', 11: 'image', 
 
 class ImportError extends Error {}
 
+// What went wrong, in words for the person who added the wallpaper. Node's own wording
+// ("EPERM: operation not permitted, rename 'C:\…'") helps nobody.
+const REASONS = {
+  ENOSPC: 'the disk is full',
+  EPERM: 'Windows blocked the files (another program, often an antivirus scan, is using them; wait a moment and try again)',
+  EACCES: 'Windows blocked the files (another program, often an antivirus scan, is using them; wait a moment and try again)',
+  EBUSY: 'another program is using the files (wait a moment and try again)',
+  ENOENT: 'a file went missing on the way (check that it still exists and try again)',
+  ENOTEMPTY: 'a folder with that name is in the way (try again)',
+  EEXIST: 'a folder with that name is in the way (try again)',
+  ENAMETOOLONG: 'a file path in it is too long for Windows (move it into a folder with a shorter name)',
+  EMFILE: 'too many files are open (close some programs and try again)',
+  EIO: 'the disk reported an error while reading it',
+  Z_DATA_ERROR: 'the archive is damaged',
+  Z_BUF_ERROR: 'the archive is damaged',
+};
+const reasonOf = (err) => ((err && REASONS[err.code]) || (err && err.message) || 'unknown error').replace(/\.+$/, '');
+
+// The message to show for a failed import. ImportErrors are already written for people.
+function describeError(err) {
+  if (err instanceof ImportError) return err.message;
+  return `Machina couldn't add it: ${reasonOf(err)}.`;
+}
+
+// Moving a folder that was written a moment ago often fails once on Windows: an antivirus or the
+// search indexer is still reading the new files. It lets go within a fraction of a second.
+const HELD = new Set(['EPERM', 'EBUSY', 'EACCES']);
+async function renameWhenFree(from, to, { tries = 6, wait = 100, rename = fs.promises.rename } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await rename(from, to);
+    } catch (err) {
+      if (!HELD.has(err.code) || attempt >= tries) throw err;
+      await new Promise((resolve) => setTimeout(resolve, wait * attempt));
+    }
+  }
+}
+
 const ext = (file) => path.extname(file).toLowerCase();
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, ''));
 const exists = (file) => { try { fs.accessSync(file); return true; } catch { return false; } };
@@ -87,7 +125,11 @@ function cleanPalettes(list) {
   return out.length ? out : null;
 }
 
-const cleanHud = (h) => (h && typeof h === 'object' ? { title: clean(h.title, 32), tag: clean(h.tag, 32), vocal: clean(h.vocal, 24) } : undefined);
+// `font` is the HUD's typeface hint (src/renderer/hud.js); anything else falls back to the default there.
+const HUD_FONTS = new Set(['mono', 'sans', 'serif']);
+const cleanHud = (h) => (h && typeof h === 'object'
+  ? { title: clean(h.title, 32), tag: clean(h.tag, 32), vocal: clean(h.vocal, 24), font: HUD_FONTS.has(h.font) ? h.font : undefined }
+  : undefined);
 
 // Folders that are clearly not one wallpaper: a drive, the user's home and its standard folders.
 function isShellFolder(dir) {
@@ -178,7 +220,7 @@ async function extractZip(file, dest, limits = LIMITS) {
     }
   } catch (err) {
     if (err instanceof ImportError) throw err;
-    throw new ImportError(`The archive couldn't be unpacked: ${err.message}`);
+    throw new ImportError(`The archive couldn't be unpacked: ${reasonOf(err)}.`);
   } finally {
     await fd.close();
   }
@@ -403,6 +445,7 @@ class Library {
     this.reserved = reserved;
     this.log = log;
     this.metas = new Map();
+    this.installing = new Set(); // ids of imports on their way into place
   }
 
   get linksFile() { return path.join(this.dir, 'links.json'); }
@@ -463,7 +506,7 @@ class Library {
   }
 
   _uniqueId(want) {
-    const taken = new Set([...this.reserved(), ...this.metas.keys(), ...this.links().map((l) => l.id)].map((s) => s.toLowerCase()));
+    const taken = new Set([...this.reserved(), ...this.metas.keys(), ...this.installing, ...this.links().map((l) => l.id)].map((s) => s.toLowerCase()));
     let id = slug(want), n = 2;
     while (taken.has(id) || exists(path.join(this.dir, id))) id = `${slug(want).slice(0, 36)}-${n++}`;
     return id;
@@ -475,16 +518,28 @@ class Library {
     return dir;
   }
 
+  // Runs after an import, whether it worked or not, so it must not turn a finished import into a
+  // failed one: leftovers that are still held stay for the next import to clear.
   _clearStaging(staging) {
-    fs.rmSync(staging, { recursive: true, force: true });
+    try {
+      fs.rmSync(staging, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
+    } catch (err) {
+      this.log(`[library] could not clear ${staging}: ${err.message}`);
+    }
     try { fs.rmdirSync(path.dirname(staging)); } catch { /* other imports still running */ }
   }
 
   // Moves a finished wallpaper into place and writes its manifest; undoes the move if that fails.
-  _install(folder, draft) {
+  async _install(folder, draft) {
     const id = this._uniqueId(draft.name);
     const dest = path.join(this.dir, id);
-    fs.renameSync(folder, dest);
+    // The move can take a few tries; a second import must not pick the same id meanwhile.
+    this.installing.add(id);
+    try {
+      await renameWhenFree(folder, dest);
+    } finally {
+      this.installing.delete(id);
+    }
     try {
       this._writeManifest(dest, id, draft);
     } catch (err) {
@@ -527,7 +582,8 @@ class Library {
       } else {
         throw new ImportError(`Machina can't add ${path.basename(source)}: use a video, a picture, a .machina package or a wallpaper folder.`);
       }
-      return this._finish(root, draft);
+      // Awaited here: the staging folder may only be cleared once the wallpaper has left it.
+      return await this._finish(root, draft);
     } finally {
       this._clearStaging(staging);
     }
@@ -541,14 +597,14 @@ class Library {
     const staging = this._staging();
     try {
       await copyFiles(folder, staging, draft.files);
-      return this._finish(staging, draft);
+      return await this._finish(staging, draft);
     } finally {
       this._clearStaging(staging);
     }
   }
 
-  _finish(folder, draft) {
-    const { id, dest } = this._install(folder, draft);
+  async _finish(folder, draft) {
+    const { id, dest } = await this._install(folder, draft);
     const preview = draft.preview && draft.preview !== 'thumb.jpg' && isFile(path.join(dest, draft.preview)) ? draft.preview : null;
     this.log(`[library] added "${draft.name}" as ${id} (${draft.type})`);
     // `preview`: a picture the wallpaper came with (relative to its folder), for the caller to turn
@@ -593,7 +649,7 @@ class Library {
         await fs.promises.copyFile(file, path.join(staging, layers[key]));
       }
       const label = clean(name, 60) || 'Portrait';
-      const { id } = this._install(staging, { name: label, type: 'portrait', layers, source: { format: 'portrait', name: path.basename(files.idle) } });
+      const { id } = await this._install(staging, { name: label, type: 'portrait', layers, source: { format: 'portrait', name: path.basename(files.idle) } });
       return { id, name: label, type: 'portrait', needsThumb: true };
     } finally {
       this._clearStaging(staging);
@@ -637,4 +693,4 @@ function inside(base, rel) {
   return full === root || full.startsWith(root + path.sep) ? full : null;
 }
 
-module.exports = { Library, ImportError, extractZip, writeZip, describeFolder, slug, inside, VIDEO, IMAGE, ARCHIVE, PRESET_PALETTES };
+module.exports = { Library, ImportError, describeError, reasonOf, renameWhenFree, extractZip, writeZip, describeFolder, slug, inside, VIDEO, IMAGE, ARCHIVE, PRESET_PALETTES };

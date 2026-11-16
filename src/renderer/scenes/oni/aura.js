@@ -47,13 +47,14 @@ export class Aura {
   }
   setPalette(p) {
     const g = p.glow ?? 1;
-    this.u.uCore.value.set(p.primary).lerp(new THREE.Color(1, 1, 1), 0.12).multiplyScalar(0.62 * g);
-    this.u.uEdge.value.set(p.primary).multiplyScalar(0.26 * g);
+    // A lean fill: the tongues stay distinct and the mid-ground behind them stays dark.
+    this.u.uCore.value.set(p.primary).lerp(new THREE.Color(1, 1, 1), 0.12).multiplyScalar(0.5 * g);
+    this.u.uEdge.value.set(p.primary).multiplyScalar(0.09 * g);
   }
   update(dt, t, audio, perf, kick) {
     this.u.uTime.value = t;
     this.u.uFlash.value = kick.flash;
     this.u.uBass.value = audio.bass;
-    this.u.uPower.value = (0.5 + audio.bass * 0.3 + perf.wake * 1.2) * perf.dim;
+    this.u.uPower.value = (0.42 + audio.bass * 0.3 + perf.wake * 1.2) * perf.dim;
   }
 }

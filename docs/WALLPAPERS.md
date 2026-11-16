@@ -4,21 +4,21 @@ Machina plays its own scenes, and anything people add: videos, pictures, web wal
 
 ## Adding a wallpaper
 
-Open the settings window (click the tray icon) and use the **Add wallpaper** card at the end of the scene gallery, or drop files and folders on the window. Double-clicking a `.machina` file adds it too, and the tray menu has **Scene → Add wallpaper…**.
+Open the settings window (click the tray icon) and use the **Add wallpaper** card at the end of the Library, or drop files and folders on the window. Double-clicking a `.machina` file adds it too, and the tray menu has **Scene → Add wallpaper…**.
 
 | What you have | What to pick | Notes |
 | --- | --- | --- |
 | A video | the file: `.mp4`, `.webm`, `.mov`, `.m4v` | Plays muted and looped. H.264 and VP9 work everywhere; H.265 needs a GPU that decodes it. |
 | A picture | the file: `.jpg`, `.png`, `.webp`, `.avif`, `.bmp` | |
 | An animated picture | the file: `.gif`, animated `.webp`, `.png` (APNG) | |
-| A Machina package | the `.machina` file | Made with `npm run pack:wallpaper` (below). |
+| A Machina package | the `.machina` file | A zipped wallpaper folder (see *Packing it to share or sell* below). |
 | A web wallpaper | its folder (with `index.html`) | Including **Wallpaper Engine** web wallpapers (folders with `project.json`) and **Lively** web wallpapers (folders with `LivelyInfo.json`, or their `.zip`). |
 | A Wallpaper Engine or Lively video wallpaper | its folder | Machina takes the video from it. |
 | Pictures of a character | **Add wallpaper → Singing portrait…** | Pick the pictures one by one, or add a folder of pictures named as below. |
 
 Wallpaper Engine "scene" and "application" wallpapers and Lively app or game wallpapers run on those programs' own engines, so Machina can't play them; it says so when you try.
 
-Machina copies what you add into its library (`%APPDATA%\Machina\wallpapers`, **General → Open wallpaper library**), so the originals can be moved or deleted. Each added wallpaper gets a preview and a color palette taken from its own colors ("From the wallpaper"), plus Machina's palettes. Its card has a **⋯** menu to show its files or remove it (removed wallpapers go to the Recycle Bin).
+Machina copies what you add into its library (`%APPDATA%\Machina\wallpapers`, **System → Wallpaper library**), so the originals can be moved or deleted. Each added wallpaper gets a preview and a color palette taken from its own colors ("From the wallpaper"), plus Machina's palettes. Its card has a **⋯** menu (a right-click opens it too) to show its files or remove it (removed wallpapers go to the Recycle Bin).
 
 ### Options
 
@@ -142,7 +142,7 @@ export async function createScene(ctx) {
 
 ### Trying it out
 
-**General → For creators → Work on a wallpaper** links your folder live: it appears in the gallery with a *Live* tag, and the wallpaper reloads every time you save a file. Linked folders stay where they are; *Unlink* in the card's menu removes the link only.
+**System → For creators → Work on a wallpaper** links your folder live (**Add wallpaper → Link a folder you are working on…** does the same): it appears in the Library marked *Linked*, and the wallpaper reloads every time you save a file. Linked folders stay where they are; *Unlink* in the card's menu removes the link only.
 
 ### Packing it to share or sell
 

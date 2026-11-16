@@ -127,7 +127,9 @@ export async function createScene(ctx) {
   const palette = { primary: new THREE.Color(), secondary: new THREE.Color() };
   let talking = false, hop = 0, hopVel = 0, lastOpen = 0;
   return {
-    camera: { fov: 30 },
+    // The character stands on the bottom edge in front of a background that fills the view exactly:
+    // of the camera's own motion only the punch-in on kicks (a zoom, which shows no edge) fits.
+    camera: { fov: 30, life: level === 'off' ? false : { parallax: 0, drift: 0, intro: 0 } },
     frame(camera, viewAspect) {
       camera.position.set(0, 0, CAMERA_Z);
       camera.lookAt(0, 0, 0);

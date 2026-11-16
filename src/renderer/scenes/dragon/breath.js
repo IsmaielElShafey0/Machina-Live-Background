@@ -49,20 +49,27 @@ const FIRE_FRAG = /* glsl */ `
 
 const SMOKE_FRAG = /* glsl */ `
   uniform vec3 uColor;
+  uniform vec3 uTip;
   uniform float uDim;
   varying float vLife;
   varying float vKind;
   varying float vSeed;
+  float sh(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+  float sn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(sh(i), sh(i + vec2(1.0, 0.0)), f.x), mix(sh(i + vec2(0.0, 1.0)), sh(i + vec2(1.0, 1.0)), f.x), f.y); }
   void main() {
     if (vLife <= 0.0) discard;
     vec2 p = gl_PointCoord - 0.5;
     float a = vSeed * 6.2831853;
     p = mat2(cos(a), -sin(a), sin(a), cos(a)) * p;
-    float r = length(p * vec2(0.86, 1.08));
-    float cloud = (1.0 - smoothstep(0.1, 0.5, r));
-    cloud *= 0.7 + 0.3 * sin(p.x * 21.0 + sin(p.y * 16.0) * 2.0 + a);
+    // A billow, not a disc: two octaves of noise eat into the puff's edge.
+    float n = sn(p * 5.0 + vSeed * 31.0) * 0.65 + sn(p * 11.0 - vSeed * 17.0) * 0.35;
+    float r = length(p * vec2(0.86, 1.08)) + (n - 0.5) * 0.22;
+    float cloud = 1.0 - smoothstep(0.12, 0.46, r);
     float envelope = sin(clamp(vLife, 0.0, 1.0) * 3.1415926);
-    gl_FragColor = vec4(uColor, cloud * envelope * 0.16 * uDim);
+    // lit from below by the lava, darker on top
+    vec3 col = uColor * (0.75 + 0.5 * n) + uTip * 0.05 * smoothstep(0.1, -0.4, p.y) * vLife;
+    gl_FragColor = vec4(col, cloud * envelope * 0.18 * uDim);
   }
 `;
 
@@ -70,6 +77,7 @@ function pool(count, fragmentShader, smoke) {
   const p = {
     count,
     cursor: 0,
+    live: 0,
     position: new Float32Array(count * 3),
     velocity: new Float32Array(count * 3),
     life: new Float32Array(count),
@@ -127,10 +135,13 @@ export class DragonBreath {
 
   setPalette(p) {
     const glow = p.glow ?? 1;
-    this.fire.uniforms.uColor.value.set(p.primary).multiplyScalar(glow * 1.1);
-    this.fire.uniforms.uTip.value.set(p.accent).multiplyScalar(glow * 1.35);
+    // Embers burn in the wyrm's own fire and tip toward a hotter shade of it, never to white.
+    const fire = new THREE.Color(p.seam ?? p.primary);
+    this.fire.uniforms.uColor.value.copy(fire).multiplyScalar(glow * 1.1);
+    this.fire.uniforms.uTip.value.copy(fire).lerp(new THREE.Color(p.accent), 0.4).multiplyScalar(glow * 1.25);
     // Smoke takes a hint of the palette, but stays ash gray instead of a luminous fog blob.
-    this.smoke.uniforms.uColor.value.set(p.secondary).multiplyScalar(0.24).addScalar(0.085);
+    this.smoke.uniforms.uColor.value.set(p.lavaDeep ?? p.secondary).multiplyScalar(0.2).addScalar(0.08);
+    this.smoke.uniforms.uTip.value.set(p.lava ?? p.primary).multiplyScalar(glow);
   }
 
   setPixelScale(heightPx) {
@@ -163,8 +174,10 @@ export class DragonBreath {
 
   _integrate(p, dt, t, smoke) {
     const drag = Math.max(0, 1 - dt * (smoke ? 0.8 : 0.25));
+    let live = 0;
     for (let i = 0; i < p.count; i++) {
       if (p.life[i] <= 0) continue;
+      live++;
       const j = i * 3;
       p.velocity[j] *= drag;
       p.velocity[j + 2] *= drag;
@@ -174,11 +187,15 @@ export class DragonBreath {
       p.position[j + 2] += p.velocity[j + 2] * dt;
       p.life[i] = Math.max(0, p.life[i] - p.decay[i] * dt);
     }
-    p.attrs.position.needsUpdate = true;
-    p.attrs.aLife.needsUpdate = true;
-    p.attrs.aSize.needsUpdate = true;
-    p.attrs.aKind.needsUpdate = true;
-    p.attrs.aSeed.needsUpdate = true;
+    // Nothing alive now or last frame: the buffers on the GPU are already right.
+    if (live || p.live) {
+      p.attrs.position.needsUpdate = true;
+      p.attrs.aLife.needsUpdate = true;
+      p.attrs.aSize.needsUpdate = true;
+      p.attrs.aKind.needsUpdate = true;
+      p.attrs.aSeed.needsUpdate = true;
+    }
+    p.live = live;
   }
 
   update(dt, t, audio, perf, anchors) {

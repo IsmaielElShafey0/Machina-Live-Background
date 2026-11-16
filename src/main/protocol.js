@@ -86,26 +86,52 @@ async function serveFile(file, request, headers = {}) {
   return new Response(Readable.toWeb(fs.createReadStream(file)), { status: 200, headers: { ...base, 'Content-Length': String(stat.size) } });
 }
 
+// The opening of an HTML page: doctype, comments, <html …>, <head …>, each optional, in that order.
+const PAGE_OPENING = /^(?:\s|<!--[\s\S]*?-->|<!doctype[^>]*>)*(?:<html(?:\s[^>]*)?>)?(?:\s|<!--[\s\S]*?-->)*(?:<head(?:\s[^>]*)?>)?/i;
+
 // Web wallpaper pages get the bridge script first thing in <head> (or right after <html> or the
-// doctype when a page leaves those out, so it stays in standards mode).
+// doctype when a page leaves those out, so it stays in standards mode). Only the page's opening is
+// looked at: the text "<head>" further down, say inside a script, is not the tag.
 function withBridge(html) {
   const tag = '<script src="/__machina__/bridge.js"></script>';
-  const after = (m) => html.slice(0, m.index + m[0].length) + tag + html.slice(m.index + m[0].length);
-  const head = /<head(s[^>]*)?>/i.exec(html) || /<html(s[^>]*)?>/i.exec(html) || /^s*<!doctype[^>]*>/i.exec(html);
-  return head ? after(head) : tag + html;
+  const at = PAGE_OPENING.exec(html)[0].length;
+  return html.slice(0, at) + tag + html.slice(at);
+}
+
+// The path of a request, decoded. null for a malformed escape ("%zz"), which would otherwise throw.
+function pathOf(url) {
+  try {
+    return decodeURIComponent(url.pathname).replace(/^\/+/, '');
+  } catch {
+    return null;
+  }
+}
+
+// A wallpaper's file, or null when the path leaves its folder, by name ("../") or through a link:
+// a junction or symbolic link inside a linked folder must not reach the rest of the disk.
+async function wallpaperFile(dir, rel) {
+  const file = inside(dir, rel);
+  if (!file) return null;
+  try {
+    const [realDir, real] = await Promise.all([fs.promises.realpath(dir), fs.promises.realpath(file)]);
+    return real === realDir || real.startsWith(realDir + path.sep) ? file : null;
+  } catch {
+    return file; // missing: serveFile answers 404
+  }
 }
 
 // root: the app folder (may be inside app.asar). wallpaperDir(id): folder of an imported wallpaper, or
 // null. bridge: path of the script web wallpapers get.
 function handleProtocols({ root, wallpaperDir, bridge }) {
-  protocol.handle('machina', (request) => {
+  protocol.handle('machina', async (request) => {
     const url = new URL(request.url);
     if (url.host !== 'app') return status(404);
-    const rel = decodeURIComponent(url.pathname).replace(/^\/+/, '');
+    const rel = pathOf(url);
+    if (rel === null) return status(400);
     const scene = /^src\/renderer\/scenes\/([^/]+)\/(.+)$/.exec(rel);
     const dir = scene && wallpaperDir(scene[1]);
     if (dir) {
-      const file = inside(dir, scene[2]);
+      const file = await wallpaperFile(dir, scene[2]);
       return file ? serveFile(file, request, { 'Cache-Control': 'no-cache' }) : status(403);
     }
     // Checked on the resolved path, so encoded "../" or backslashes can't step out of these folders.
@@ -118,9 +144,13 @@ function handleProtocols({ root, wallpaperDir, bridge }) {
     const url = new URL(request.url);
     const dir = wallpaperDir(url.host);
     if (!dir) return status(404);
-    const rel = decodeURIComponent(url.pathname).replace(/^\/+/, '');
-    if (rel === '__machina__/bridge.js') return serveFile(bridge, request, { 'Cache-Control': 'no-cache' });
-    const file = inside(dir, rel || 'index.html');
+    const rel = pathOf(url);
+    if (rel === null) return status(400);
+    // Every answer carries the policy, whatever the file type: an .svg or .xhtml opened as a document
+    // (or a worker script) is held to the same rules as the .html pages.
+    const headers = { 'Cache-Control': 'no-cache', 'Content-Security-Policy': WEB_POLICY };
+    if (rel === '__machina__/bridge.js') return serveFile(bridge, request, headers);
+    const file = await wallpaperFile(dir, rel || 'index.html');
     if (!file) return status(403);
     if (/\.html?$/i.test(file)) {
       let html;
@@ -129,13 +159,10 @@ function handleProtocols({ root, wallpaperDir, bridge }) {
       } catch {
         return status(404);
       }
-      return new Response(withBridge(html), {
-        status: 200,
-        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': WEB_POLICY, 'Cache-Control': 'no-cache' },
-      });
+      return new Response(withBridge(html), { status: 200, headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8' } });
     }
-    return serveFile(file, request, { 'Cache-Control': 'no-cache' });
+    return serveFile(file, request, headers);
   });
 }
 
-module.exports = { registerSchemes, handleProtocols, MIME };
+module.exports = { registerSchemes, handleProtocols, withBridge, wallpaperFile, MIME, WEB_POLICY };

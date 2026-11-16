@@ -22,7 +22,7 @@ Machina is a live wallpaper for Windows. A character sits behind your desktop ic
 
 - **Machina: Cyber Mech**, a neon combat robot with an LED visor face and a speaker chest
 - **Aiko: Neon Idol**, a virtual idol on a rooftop above a neon city
-- **Oni: Midnight Kagura**, a lacquered warrior spirit among shrine lanterns and sakura
+- **Oni: Midnight Kagura**, a lacquered warrior spirit among shrine lanterns and maple leaves under a giant moon
 - **Draco: Ember Wyrm**, an obsidian dragon above a volcanic night
 - **Calavera: La Voz**, a sugar-skull serenade under papel picado
 - **Abyss: The Lure**, a deep-sea leviathan beneath a living lantern
@@ -37,10 +37,19 @@ Each one has several color palettes and fills any screen, from 32:9 ultrawide to
 - **Singing portraits**: turn a few pictures of your own character (mouth closed, mouth open, eyes closed) into a singer that lip-syncs, blinks and bobs to the music
 - **Machina packages**: 3D singing scenes made by other creators, installed with a double-click
 
+**Make it yours**
+
+- **Custom colors** for every world, shown on your desktop while you pick them
+- **Look controls** that apply as you drag: beat flash strength, brightness, glow, film grain, scanlines, color fringing, vignette and camera motion
+- **Playlist**: change wallpaper on a timer or each time Machina starts, from every wallpaper or only your favorites, with Next, Previous and Random in the tray or on shortcuts you choose
+- **A readout on the wallpaper** in four styles (Full, Minimal, Clock or Off) that can name the song that is playing
+- **Click the desktop** and ripples run through the wallpaper
+
 **Light on your PC**
 
 - Pauses by itself behind fullscreen games and maximized apps, and while the PC is locked or asleep
-- About 3% CPU and 8% GPU at 60 fps on High quality (RTX 3060 laptop)
+- On battery it can keep going, save power or pause: your choice
+- About 2–3% CPU at 60 fps on High quality, and 11–30% of the GPU depending on the world (RTX 3060 laptop)
 - Quality settings from Ultra to Battery saver, at 30, 60 or 120 fps
 - Starts with Windows if you want it to, quietly in the background
 
@@ -109,4 +118,4 @@ live wallpaper, animated wallpaper, desktop wallpaper, windows, audio visualizer
 | `gallery-8-settings.jpg` | Cover or description |
 | `thumbnail.png` | Thumbnail (square) |
 
-Product file: `dist/Machina-Setup-1.2.0.exe`. Add `GETTING-STARTED.md` as the product's content page text, or upload it next to the installer.
+Product file: `dist/Machina-Setup-1.3.0.exe`. Add `GETTING-STARTED.md` as the product's content page text, or upload it next to the installer.

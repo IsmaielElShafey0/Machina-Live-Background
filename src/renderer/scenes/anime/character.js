@@ -1,103 +1,153 @@
 import * as THREE from 'three';
 import { IdolFace } from './face.js';
-import { ledColors, texture, faceArt, blushArt, crownArt, bangsArt, lockArtL, lockArtR, backHairArt, backHairGlowArt, BACK_HAIR_BOUNDS, BODY_BOUNDS, bodyArt, trimArt, accessoriesArt, earGlowArt, leftRimArt, rightRimArt, sleepArt } from './art.js';
+import { artMaterial, wireMaterial, ringMaterial, createLight } from './material.js';
+import { texture, ledColors, faceArt, blushArt, BLUSH_BOUNDS, crownArt, bangsArt, BANGS_BOUNDS, lockArtL, lockArtR, LOCK_BOUNDS_L, LOCK_BOUNDS_R,
+  backHairArt, BACK_HAIR_BOUNDS, BODY_BOUNDS, bodyArt, trimArt, accessoriesArt, CUP, sleepArt, SLEEP_BOUNDS } from './art.js';
+import { releaseScratch } from './hair.js';
 import { glowSprite } from '../../core/glow.js';
 
-// Hair sways from its root: a vertex shader bends each layer by how far below the root it hangs.
-function swayMaterial(material, sway, k = .06) {
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.uSway = sway;
-    shader.vertexShader = 'uniform float uSway;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\nfloat fall=max(0.0, -position.y); transformed.x += uSway*fall*fall*${k.toFixed(3)};`);
-  };
-  material.customProgramCacheKey = () => `aiko-sway-${k}`;
-}
+// Aiko: a stack of painted layers (art.js) on planes, parented group -> body -> head. Depth in the
+// head frame follows the anatomy: the ears, cups and the skull's outline sit on the head's own
+// plane, the face bulges forward on a shell, the bangs on a wider one in front of it and the back
+// hair hangs behind. A head turn therefore slides the features across the face and the face
+// across the hair. Drawing order is the explicit renderOrder below, never the depth.
+const FACE_Z = .26, FACE_SHELL = [.66, 1.15, 0, .30], BANG_SHELL = [.95, 1.35, .2, .34];
 
 export class Aiko {
-  constructor(){
-    this.group=new THREE.Group();this.body=new THREE.Group();this.head=new THREE.Group();
-    this.group.add(this.body);this.body.add(this.head);this.head.position.y=2.02;
-    this.layers=[];this.tailRig=[];this.locks=[];this.tailSpring=0;this.tailVelocity=0;
+  constructor(quality = {}) {
+    const scale = quality.textureScale ?? 1;
+    const art = (bounds, draw, resolution, o) => texture(bounds, draw, resolution, { scale, ...o });
+    this.scale = scale;
+    this.light = createLight();
+    this.light.uAmbient.value.setRGB(.96, .945, 1);    // a breath of the night sky on every painted colour
+    this.group = new THREE.Group(); this.body = new THREE.Group(); this.head = new THREE.Group();
+    this.group.add(this.body); this.body.add(this.head); this.head.position.y = 2.02;
+    this.spring = 0; this.springV = 0; this.lastBeat = -1;
+    this.hair = []; this.glows = []; this.rings = [];
+    let order = 2;
+    const next = (mesh) => { mesh.renderOrder = order++; return mesh; };
+
     // Long wavy back hair in two mirrored halves rooted at the crown, behind the head and jacket.
-    for(const side of [-1,1]){
-      const root=new THREE.Group();root.position.set(0,.6,-.19);root.scale.x=side;
-      this.head.add(root);const m=this.layer(root,BACK_HAIR_BOUNDS,backHairArt,0,1536);
-      const sway={value:0};swayMaterial(m.material,sway,.035);
-      // Neon rim light along its outer edge, bent by the same spring.
-      const rim=this.layer(root,BACK_HAIR_BOUNDS,backHairGlowArt,.004,1024,true);
-      rim.material.blending=THREE.AdditiveBlending;swayMaterial(rim.material,sway,.035);
-      this.tailRig.push({root,side,sway,rim});
+    // Both halves share one texture.
+    const back = art(BACK_HAIR_BOUNDS, backHairArt, 1024, { hair: true, rim: .07 });
+    for (const side of [-1, 1]) {
+      const root = new THREE.Group(); root.position.set(0, .6, -.25); root.scale.x = side; this.head.add(root);
+      const sway = { value: new THREE.Vector4(0, .035, .010 * side, side < 0 ? 0 : 1.3) };
+      next(this.layer(root, BACK_HAIR_BOUNDS, back, 0, { rim: 1, sheen: .5, band2: .55, mirror: side, sway, ripple: .012, segments: [10, 44] }));
+      this.hair.push({ root, sway, side, back: true, idle: .16, rate: 1.3, gain: 2.2, yaw: -.6, roll: -.3 });
     }
-    this.jacket=this.layer(this.body,BODY_BOUNDS,bodyArt,0,2048);
-    this.trim=this.layer(this.body,BODY_BOUNDS,trimArt,.012,1536,true);this.trim.material.blending=THREE.AdditiveBlending;
-    this.layer(this.head,[-1.06,-.42,1.06,1.38],crownArt,-.08,2048);
-    this.layer(this.head,[-.76,-.86,.76,1.03],faceArt,.02,1536);
-    this.blush=this.layer(this.head,[-.68,-.36,.68,-.14],blushArt,.031,1024);
-    this.face=new IdolFace();this.head.add(this.face.group);
-    this.layer(this.head,[-.92,-.3,.92,1.26],bangsArt,.080,2048);
+    next(this.layer(this.body, BODY_BOUNDS, art(BODY_BOUNDS, bodyArt, 2048, { rim: .04 }), 0, { rim: .6, fill: .55 }));
+    // EL-wire piping on the jacket: its own light, level with the headphone LEDs.
+    this.wire = wireMaterial(this.light, art(BODY_BOUNDS, trimArt, 1280, { aux: false }).map);
+    next(this.plane(this.body, BODY_BOUNDS, this.wire, .012));
+    next(this.layer(this.head, [-1.06, -.42, 1.06, 1.38], art([-1.06, -.42, 1.06, 1.38], crownArt, 1536, { hair: true }), -.02, { rim: .9, sheen: .55 }));
+    next(this.layer(this.head, [-.76, -.86, .76, 1.03], art([-.76, -.86, .76, 1.03], faceArt, 1280, { rim: .035 }), FACE_Z, { rim: .8, fill: .25, shell: FACE_SHELL, segments: [24, 28] }));
+    this.blush = next(this.layer(this.head, BLUSH_BOUNDS, art(BLUSH_BOUNDS, blushArt, 512, { aux: false }), FACE_Z + .002, { rim: 0, fill: 0, shell: FACE_SHELL, segments: [24, 6] }));
+    this.face = new IdolFace(this.light, FACE_SHELL, FACE_Z); this.head.add(this.face.group);
+    next(this.layer(this.head, BANGS_BOUNDS, art(BANGS_BOUNDS, bangsArt, 1536, { hair: true }), .32, { rim: 0, sheen: .6, band2: .4, shell: BANG_SHELL, segments: [24, 28] }));
     // Front locks pour over the shoulders, each with its own sway.
-    for(const [side,draw,bounds] of [[-1,lockArtL,[-1.25,-2.45,-.35,.8]],[1,lockArtR,[.4,-2.35,1.25,.3]]]){
-      const root=new THREE.Group();this.head.add(root);
-      const m=this.layer(root,bounds,draw,.105,1024);const sway={value:0};swayMaterial(m.material,sway,.03);
-      this.locks.push({root,side,sway});
+    for (const [side, draw, bounds] of [[-1, lockArtL, LOCK_BOUNDS_L], [1, lockArtR, LOCK_BOUNDS_R]]) {
+      const root = new THREE.Group(); this.head.add(root);
+      const sway = { value: new THREE.Vector4(0, .03, .008, side < 0 ? 2.1 : 3.4) };
+      next(this.layer(root, bounds, art(bounds, draw, 640, { hair: true, rim: .045 }), .14, { rim: .8, sheen: .5, band2: .5, sway, ripple: .010 * side, segments: [6, 40] }));
+      this.hair.push({ root, sway, side: 1, back: false, idle: .12, rate: 1.5, gain: 1.8, yaw: -.5, roll: -.25 });
     }
-    this.layer(this.head,[-1.0,-.5,1.0,1.32],accessoriesArt,.13,1536);
-    this.earGlow=this.layer(this.head,[-1.0,-.5,1.0,1.32],earGlowArt,.14,1536,true);this.earGlow.material.blending=THREE.AdditiveBlending;
-    // Explicit portrait stack prevents transparent-plane centre sorting from
-    // showing eyebrows through the bangs during a cursor-driven head turn.
-    const rims=new Set(this.tailRig.map(r=>r.rim));let order=2;
-    for(const l of this.layers)if(!rims.has(l.mesh))l.mesh.renderOrder=order++;
-    for(const r of rims)r.renderOrder=3.5;
-    this.face.eyeMesh.renderOrder=8.1;this.face.mouthMesh.renderOrder=8.2;
-    this.rimL=this.layer(this.head,[-.95,-1.12,.95,1.48],leftRimArt,.032,1536,true);this.rimL.renderOrder=8.3;
-    this.rimR=this.layer(this.head,[-.95,-1.12,.95,1.48],rightRimArt,.033,1536,true);this.rimR.renderOrder=8.4;
-    this.sleepGlyph=this.layer(this.head,[1,.2,1.85,1.10],sleepArt,.02,512,true);this.sleepGlyph.renderOrder=18;
-    // Light sources that answer the music: the headphone LED rings flare on the kick and glow
-    // with her voice; the slider LEDs blink on the beat.
-    this.glows=[];
-    const glow=(parent,size,x,y,z,order,kind,sy=1)=>{const m=glowSprite(size,order);m.position.set(x,y,z);m.scale.y=sy;parent.add(m);this.glows.push({m,kind,side:Math.sign(x)});};
-    for(const s of [-1,1]){glow(this.head,.62,s*.88,-.12,.16,15.5,'driver',1.7);glow(this.head,.16,s*.8,.31,.16,15.5,'led');}
-    glow(this.body,.22,0,1.07,.03,5.6,'gem');
-    this.flash=0;this.vox=0;this.tint={primary:new THREE.Color(),secondary:new THREE.Color(),accent:new THREE.Color()};
-    this.lastBeat=-1;
-    this.anchor=new THREE.Vector3();
-  }
-  layer(parent,bounds,draw,z,resolution,glow=false){
-    const [x0,y0,x1,y1]=bounds;const geo=new THREE.PlaneGeometry(x1-x0,y1-y0,8,24);geo.translate((x0+x1)/2,(y0+y1)/2,0);
-    const mat=new THREE.MeshBasicMaterial({transparent:true,depthWrite:false,alphaTest:.003,toneMapped:false,side:THREE.DoubleSide});
-    const mesh=new THREE.Mesh(geo,mat);mesh.position.z=z;parent.add(mesh);this.layers.push({mesh,bounds,draw,resolution,glow});return mesh;
-  }
-  setPalette(p){this.palette=p;this.led=ledColors(p);const g=p.glow??1;this.tint.primary.set(p.primary).multiplyScalar(g);this.tint.secondary.set(p.secondary).multiplyScalar(g);this.tint.accent.set(p.accent).multiplyScalar(g);for(const l of this.layers){if(l.mesh.material.map&&l.draw.length<2)continue;/* art that ignores the palette (hair) is drawn once */l.mesh.material.map?.dispose();l.mesh.material.map=texture(l.bounds,l.draw,p,l.resolution);l.mesh.material.needsUpdate=true;}this.face.setPalette(p);}
-  update(dt,t,audio,perf){
-    if(audio.beatCount!==this.lastBeat){this.lastBeat=audio.beatCount;this.tailVelocity+=1.8*perf.awake;}
-    this.body.position.y=perf.breathe*.014-audio.beat*.024;this.body.rotation.z=Math.sin(t*1.1)*.004*perf.awake;
-    this.head.rotation.set(perf.pitch*.55+perf.nod*.12+this.tailSpring*.16,perf.yaw*.56,perf.roll,'YXZ');
-    this.head.position.x=perf.yaw*.09;this.head.position.y=2.02+perf.nod*.04-perf.sleep*.08;
-    this.tailVelocity+=(-45*this.tailSpring-8*this.tailVelocity+perf.nod*9)*Math.min(dt,.05);
-    this.tailSpring+=this.tailVelocity*Math.min(dt,.05);
-    for(let i=0;i<this.tailRig.length;i++){const r=this.tailRig[i];r.sway.value=(Math.sin(t*1.3+i*.8)*.16+this.tailSpring*2.2-perf.yaw*.6)*r.side;r.root.rotation.z=r.side*(Math.sin(t*1.1+i)*.012)+perf.roll*-.3;r.root.scale.y=1+audio.sub*.01;}
-    for(let i=0;i<this.locks.length;i++){const r=this.locks[i];r.sway.value=Math.sin(t*1.5+i*1.3)*.12+this.tailSpring*1.8-perf.yaw*.5;r.root.rotation.z=perf.roll*-.25;}
-    for(let i=0;i<this.layers.length;i++){const l=this.layers[i];if(!l.glow)l.mesh.material.color.setScalar(.88*(.15+.85*perf.dim));}
-    this.blush.material.opacity=.22+perf.happy*.60;
-    // Kick envelope (longer than audio.beat so the flash reads) and a smoothed voice level.
-    if(perf.beatHit&&perf.sleep<.5)this.flash=Math.min(1.5,this.flash*.35+.8+audio.bass*.5);
-    this.flash*=Math.exp(-dt*4);this.vox+=(perf.mouth.open*perf.awake-this.vox)*(1-Math.exp(-dt*12));
-    const f=this.flash,v=this.vox,dim=perf.dim,tp=this.tint.primary,ts=this.tint.secondary,ta=this.tint.accent,gl=this.palette?.glow??1;
-    // The jacket piping and the headphone LEDs share one level, so they flash equally bright.
-    const led=this.led?.boost??1,ledLevel=gl*led*(.6*dim+perf.glow.core*.6+f*1.4*dim+v*.6*dim);
-    this.trim.material.color.setScalar(ledLevel*.95);
-    this.earGlow.material.color.setScalar(ledLevel);
-    for(const r of this.tailRig)r.rim.material.color.copy(r.side<0?ts:tp).multiplyScalar((.22+f*.9+v*.25+audio.mid*.15)*dim);
-    for(const {m,kind,side} of this.glows){
-      const c=m.material.color;
-      if(kind==='driver')c.copy(side<0?ts:tp).multiplyScalar((.1+f*.65+v*.35+audio.bass*.1)*dim*Math.min(2.6,side<0?(this.led?.gainLeft??1):(this.led?.gainRight??1)));
-      else if(kind==='led')c.copy(ta).multiplyScalar((.15+f*1.2)*dim);
-      else c.copy(ts).multiplyScalar((.02+v*.25+f*.12)*dim);
+    next(this.layer(this.head, [-1.0, -.5, 1.0, 1.32], art([-1.0, -.5, 1.0, 1.32], accessoriesArt, 1280, { rim: .022 }), .03, { rim: .6 }));
+    releaseScratch();
+    // LED ring on each cup: her right cup takes the secondary colour, her left the primary.
+    for (const s of [-1, 1]) {
+      const mat = ringMaterial(this.light), mesh = new THREE.Mesh(new THREE.PlaneGeometry(.40, .60), mat);
+      mesh.position.set(s * CUP[0], CUP[1], .04); mesh.renderOrder = 13; this.head.add(mesh); this.rings.push(mat);
     }
-    this.rimL.material.color.setScalar(gl*(.35+perf.glow.mid*.46));
-    this.rimR.material.color.setScalar(gl*(.35+perf.glow.core*.33));
-    this.sleepGlyph.visible=perf.sleep>.15;this.sleepGlyph.material.opacity=Math.max(0,(perf.sleep-.15)/.85)*.65;
-    this.sleepGlyph.position.y=Math.sin(t*1.2)*.045;
-    this.face.update(dt,t,audio,perf);
+    // The explicit stack keeps eyes and mouth above the face and below the bangs; the lash and
+    // brow overlay goes just above the bangs.
+    this.face.eyeMesh.renderOrder = 8.1; this.face.mouthMesh.renderOrder = 8.2; this.face.overlayMesh.renderOrder = 9.5;
+    this.sleepMat = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, depthTest: false, toneMapped: false, fog: false });
+    this.sleepGlyph = this.plane(this.head, SLEEP_BOUNDS, this.sleepMat, .3); this.sleepGlyph.renderOrder = 18;
+    // Soft light round the sources that answer the music: the cup drivers flare on the kick and
+    // glow with her voice, the slider LEDs blink on the beat, the choker catches her voice.
+    const glow = (parent, size, x, y, z, order, kind, sy = 1) => { const m = glowSprite(size, order); m.position.set(x, y, z); m.scale.y = sy; parent.add(m); this.glows.push({ m, kind, side: Math.sign(x) }); };
+    for (const s of [-1, 1]) { glow(this.head, .66, s * CUP[0], CUP[1], .06, 15.5, 'driver', 1.6); glow(this.head, .16, s * .8, .31, .06, 15.5, 'led'); }
+    glow(this.body, .22, 0, 1.07, .03, 5.6, 'gem');
+    this.tint = { primary: new THREE.Color(), secondary: new THREE.Color(), accent: new THREE.Color() };
   }
-  headWorldPosition(out){this.head.getWorldPosition(out);return out;}
+
+  plane(parent, bounds, material, z, segments = [1, 1]) {
+    const [x0, y0, x1, y1] = bounds;
+    const geo = new THREE.PlaneGeometry(x1 - x0, y1 - y0, segments[0], segments[1]).translate((x0 + x1) / 2, (y0 + y1) / 2, 0);
+    const mesh = new THREE.Mesh(geo, material); mesh.position.z = z; parent.add(mesh);
+    return mesh;
+  }
+  // A painted layer: tex = { map, aux } from art.js; o = the art material's options plus segments.
+  layer(parent, bounds, tex, z, o = {}) {
+    return this.plane(parent, bounds, artMaterial(this.light, { map: tex.map, aux: tex.aux, ...o }), z, o.segments || [8, 8]);
+  }
+
+  setPalette(p) {
+    this.palette = p; this.led = ledColors(p);
+    const g = p.glow ?? 1;
+    this.tint.primary.set(p.primary).multiplyScalar(g); this.tint.secondary.set(p.secondary).multiplyScalar(g); this.tint.accent.set(p.accent).multiplyScalar(g);
+    this.wire.uniforms.uLedL.value.copy(this.led.left); this.wire.uniforms.uLedR.value.copy(this.led.right);
+    this.rings[0].uniforms.uLed.value.copy(this.led.left); this.rings[1].uniforms.uLed.value.copy(this.led.right);
+    // The standby glyphs are the one painted layer in palette colours.
+    this.sleepMat.map?.dispose();
+    this.sleepMat.map = texture(SLEEP_BOUNDS, (c) => sleepArt(c, p), 512, { scale: this.scale, aux: false }).map;
+    this.sleepMat.needsUpdate = true;
+    this.face.setPalette(p);
+  }
+
+  debug(flags) { this.face.debug(flags); }
+
+  update(dt, t, audio, perf) {
+    const k = perf.kick, f = k.flash, v = k.vox, dim = perf.dim, L = this.light;
+    // One damped spring carries the follow-through: every kick and nod sets the hair swinging,
+    // a new phrase swings it twice as hard.
+    if (audio.beatCount !== this.lastBeat) { this.lastBeat = audio.beatCount; this.springV += (perf.phrase ? 3.2 : 1.8) * perf.awake; }
+    const h = Math.min(dt, .05);
+    this.springV += (-45 * this.spring - 8 * this.springV + perf.nod * 9) * h;
+    this.spring += this.springV * h;
+    // The torso leans and shifts with the head, so the head never turns on a frozen bust.
+    this.body.position.set(perf.yaw * .035, perf.breathe * .014 - audio.beat * .024, 0);
+    this.body.rotation.z = perf.roll * .35 + Math.sin(t * 1.1) * .004 * perf.awake;
+    this.head.rotation.set(perf.pitch * .55 + perf.nod * .12 + this.spring * .16 - perf.effort * .05, perf.yaw * .72, perf.roll * .65, 'YXZ');
+    this.head.position.x = perf.yaw * .07; this.head.position.y = 2.02 + perf.nod * .04 - perf.sleep * .08;
+    for (let i = 0; i < this.hair.length; i++) {
+      const r = this.hair[i];
+      r.sway.value.x = (Math.sin(t * r.rate + i * .8) * r.idle + this.spring * r.gain + perf.yaw * r.yaw) * r.side;
+      r.root.rotation.z = (r.back ? r.side * Math.sin(t * 1.1 + i) * .012 : 0) + perf.roll * r.roll;
+      if (r.back) r.root.scale.y = 1 + audio.sub * .012;
+    }
+
+    // The city lights her edges: the secondary colour from her right, the primary from her left.
+    // Kicks alternate which side takes the full flash.
+    const tp = this.tint.primary, ts = this.tint.secondary, ta = this.tint.accent, odd = k.count & 1;
+    const rim = .26 + v * .25 + audio.mid * .18 + audio.build * .3;
+    L.uRimL.value.copy(ts).multiplyScalar((rim + f * (odd ? .6 : 1)) * dim);
+    L.uRimR.value.copy(tp).multiplyScalar((rim + f * (odd ? 1 : .6)) * dim);
+    L.uDim.value = .15 + .85 * dim; L.uSleep.value = perf.sleep; L.uPitch.value = this.head.rotation.x; L.uTime.value = t;
+    L.uKick.value.copy(k.uniform.value);
+
+    // The jacket wire and the cup rings share one level, so they flash equally bright; the cap
+    // keeps both colours short of white.
+    const led = this.led, gl = (this.palette.glow ?? 1) * led.boost;
+    const level = gl * (.5 * dim + perf.glow.core * .2 + v * .45 * dim), flash = gl * 1.3;
+    this.wire.uniforms.uLevel.value.set(level, flash, led.cap, .06);
+    for (let i = 0; i < 2; i++) {
+      const u = this.rings[i].uniforms;
+      u.uLevel.value.set(level, flash, led.cap, gl * .9 * dim); u.uVox.value = v * dim;
+      const s = u.uSpec.value;
+      for (let b = 0; b < 12; b++) s[b] = (audio.spectrum[b * 8 + 1] + audio.spectrum[b * 8 + 4] + audio.spectrum[b * 8 + 6]) / 3;
+    }
+    for (let i = 0; i < this.glows.length; i++) {
+      const { m, kind, side } = this.glows[i], c = m.material.color;
+      if (kind === 'driver') c.copy(side < 0 ? led.left : led.right).multiplyScalar(gl * (.02 + f * .4 + v * .16 + audio.bass * .05) * dim);
+      else if (kind === 'led') c.copy(ta).multiplyScalar((.15 + k.at(t, .03) * .9 + audio.snare * .9) * dim);
+      else c.copy(ts).multiplyScalar((.02 + v * .25 + f * .12) * dim);
+    }
+    this.blush.material.uniforms.uLook.value.w = .5 + perf.happy * .5;
+    this.sleepGlyph.visible = perf.sleep > .15; this.sleepMat.opacity = Math.max(0, (perf.sleep - .15) / .85) * .65;
+    this.sleepGlyph.position.y = Math.sin(t * 1.2) * .045;
+    this.face.update(dt, t, audio, perf);
+  }
+  headWorldPosition(out) { this.head.getWorldPosition(out); return out; }
 }
