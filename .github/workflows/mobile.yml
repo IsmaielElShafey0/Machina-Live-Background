@@ -1,0 +1,61 @@
+# Builds the phone app (mobile/) for both platforms: the Android APK on Linux, and the iOS app for
+# the simulator on a Mac, which is the only place Apple's tools run. Neither needs signing keys.
+name: Phone app
+
+on:
+  push:
+    paths:
+      - 'mobile/**'
+      - 'src/renderer/**'
+      - 'src/settings/icons.js'
+      - 'src/settings/gear.svg'
+      - 'assets/**'
+      - '.github/workflows/mobile.yml'
+  pull_request:
+    paths:
+      - 'mobile/**'
+      - 'src/renderer/**'
+      - '.github/workflows/mobile.yml'
+  workflow_dispatch:
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      # three.js for the renderer. The desktop app's install scripts are Windows-only.
+      - run: npm ci --ignore-scripts --omit=dev
+      - working-directory: mobile
+        run: npm ci
+      - working-directory: mobile
+        run: npm test
+      - working-directory: mobile
+        run: npm run apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: machina-android
+          path: mobile/dist/*.apk
+
+  ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --omit=dev
+      - working-directory: mobile
+        run: npm ci && node scripts/build-web.js && npx cap sync ios
+      - name: Build for the iOS Simulator
+        working-directory: mobile/ios/App
+        run: >
+          xcodebuild -project App.xcodeproj -scheme App -configuration Debug
+          -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
+          CODE_SIGNING_ALLOWED=NO build

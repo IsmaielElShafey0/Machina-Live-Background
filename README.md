@@ -57,6 +57,10 @@ Version 1.2.0 added your own wallpapers: videos, pictures, web wallpapers, singi
 
 Run `Machina-Setup-1.3.0.exe` (build it with `npm run dist`, see below). It installs for the current user (no admin needed, folder of your choice) and adds **Machina** and **Machina Settings** to the Start Menu plus a desktop shortcut. Uninstall it from Windows Settings → Apps; that also removes it from startup. The setup is not code-signed, so Windows SmartScreen may ask you to confirm ("More info" → "Run anyway").
 
+## On your phone
+
+The seven worlds also run on Android and iOS, in an app built from this same scene code. [mobile/README.md](mobile/README.md) says how to install it or build it.
+
 ## Run it from source
 
 ```

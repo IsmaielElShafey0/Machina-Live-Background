@@ -1,0 +1,4 @@
+{
+  "//": "The shell's modules are ES modules (for the unit tests in scripts/tests; not shipped).",
+  "type": "module"
+}

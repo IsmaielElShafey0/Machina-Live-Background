@@ -1,0 +1,6 @@
+# Built from ../src by scripts/build-web.js on every sync
+www/
+
+# Dependencies and outputs
+node_modules/
+dist/

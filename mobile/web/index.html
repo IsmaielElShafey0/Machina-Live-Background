@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self' blob: data:; worker-src 'self' blob:">
+  <title>Machina</title>
+  <link rel="stylesheet" href="mobile/shell.css">
+</head>
+<body>
+  <!-- The wallpaper page of the desktop app, unchanged, with the phone bridge in front of it. -->
+  <iframe id="stage" title="Machina" tabindex="-1"></iframe>
+  <!-- Every touch lands here first: drag to make the singer look, tap for a ripple, hold for the controls. -->
+  <div id="touch" aria-hidden="true"></div>
+
+  <button id="fab" class="fab" type="button" aria-label="Worlds, colors and settings">
+    <img src="src/settings/gear.svg" alt="" width="26" height="26">
+  </button>
+  <div id="hint" class="hint" hidden></div>
+
+  <div id="scrim" class="scrim" hidden></div>
+  <section id="sheet" class="sheet" aria-label="Machina controls" hidden>
+    <div class="grip" id="grip"><span></span></div>
+    <header class="sheet-head">
+      <div class="now">
+        <div class="now-name" id="nowName"></div>
+        <div class="now-sub" id="nowSub"></div>
+      </div>
+      <div class="transport">
+        <button class="icon-btn" type="button" data-act="previous" aria-label="Previous world"><i data-icon="prev"></i></button>
+        <button class="icon-btn" type="button" data-act="pause" id="pauseBtn" aria-label="Pause"><i data-icon="pause"></i></button>
+        <button class="icon-btn" type="button" data-act="next" aria-label="Next world"><i data-icon="next"></i></button>
+        <button class="icon-btn" type="button" data-act="random" aria-label="Random world"><i data-icon="shuffle"></i></button>
+      </div>
+      <button class="icon-btn close" type="button" data-act="close" aria-label="Close"><i data-icon="close"></i></button>
+    </header>
+    <nav class="tabs" role="tablist">
+      <button type="button" role="tab" data-tab="worlds"><i data-icon="library"></i><span>Worlds</span></button>
+      <button type="button" role="tab" data-tab="colors"><i data-icon="colors"></i><span>Colors</span></button>
+      <button type="button" role="tab" data-tab="sound"><i data-icon="sound"></i><span>Sound</span></button>
+      <button type="button" role="tab" data-tab="look"><i data-icon="look"></i><span>Look</span></button>
+      <button type="button" role="tab" data-tab="about"><i data-icon="about"></i><span>About</span></button>
+    </nav>
+    <div class="pages">
+      <div class="page" data-page="worlds"><div class="worlds" id="worlds"></div></div>
+      <div class="page" data-page="colors" id="colorsPage"></div>
+      <div class="page" data-page="sound" id="soundPage"></div>
+      <div class="page" data-page="look" id="lookPage"></div>
+      <div class="page" data-page="about" id="aboutPage"></div>
+    </div>
+  </section>
+
+  <section id="welcome" class="welcome" hidden>
+    <div class="welcome-card">
+      <img class="welcome-mark" src="assets/logo.svg" alt="">
+      <h1>Machina</h1>
+      <p class="welcome-lead">Singing characters in animated worlds. They sing along with the music they hear.</p>
+      <h2>What should the singer listen to?</h2>
+      <div class="sources" id="welcomeSources"></div>
+      <p class="welcome-tip">Drag a finger across the screen and the singer looks at it. Tap for a ripple. Hold anywhere, or tap the gear, for worlds, colors and settings.</p>
+    </div>
+  </section>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <input id="songs" type="file" accept="audio/*" multiple hidden>
+  <audio id="player" preload="auto" playsinline></audio>
+
+  <script src="mobile/vendor/capacitor.js"></script>
+  <script src="src/settings/icons.js"></script>
+  <script type="module" src="mobile/shell.js"></script>
+</body>
+</html>
