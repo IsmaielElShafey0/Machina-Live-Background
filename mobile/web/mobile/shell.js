@@ -2,12 +2,14 @@
 // sound and tells the wallpaper page what the cursor does; here this page does all of that, and
 // the wallpaper page itself, the desktop app's src/renderer/index.html, runs unchanged in the frame
 // #stage. It reaches this page through window.MachinaShell.connect() (mobile/bridge.js), and gets
-// back the same `window.machina` interface src/main/preload.js gives it on Windows.
+// back the same `window.machina` interface src/main/preload.js gives it on Windows (page.js, which
+// the Android live wallpaper's page, wallpaper.js, shares).
 
 import { App, Machina, native, platform, features as nativeFeatures, keepAwake } from './native.js';
 import { Store, RULES, DEFAULTS, validLook } from './store.js';
 import { Sound } from './sound.js';
 import { Controls, splitName } from './ui.js';
+import { Page, bridge, paletteFor, rendererSettings as pageSettings } from './page.js';
 
 const RENDERER = 'src/renderer/index.html';
 const log = (msg) => console.log(`[machina] ${msg}`);
@@ -36,10 +38,7 @@ function current() {
   return m && !failed.has(m.id) ? m : byId.get('machina') || scenes[0];
 }
 
-function paletteOf(meta) {
-  const id = settings.palettes[meta.id] || meta.defaultPalette;
-  return meta.palettes.find((p) => p.id === id) || meta.palettes.find((p) => p.id === meta.defaultPalette) || meta.palettes[0];
-}
+const paletteOf = (meta) => paletteFor(settings, meta);
 
 const assetOf = (meta, file) => `src/renderer/scenes/${encodeURIComponent(meta.id)}/${file}`;
 function thumbOf(meta) {
@@ -47,9 +46,6 @@ function thumbOf(meta) {
   const file = (meta.thumbs && meta.thumbs[p.id]) || meta.thumb;
   return file ? assetOf(meta, file) : null;
 }
-
-// What the wallpaper page gets for a scene (src/main/main.js, pageMeta): no gallery files.
-const pageMeta = (m) => m && { ...m, thumb: undefined, thumbs: undefined };
 
 function tint() {
   const p = paletteOf(current());
@@ -71,126 +67,31 @@ function hudInset() {
   return { top: px(cs.paddingTop) + 14, right: px(cs.paddingRight) + 14, bottom: px(cs.paddingBottom) + 14, left: px(cs.paddingLeft) + 14 };
 }
 
-// The same shape src/main/main.js (rendererSettings) sends the desktop's wallpaper page.
 function rendererSettings() {
-  const meta = current();
-  const s = settings;
-  return {
-    quality: s.quality,
-    fps: s.fps,
-    sensitivity: s.sensitivity,
-    followMouse: s.followMouse,
-    clickRipples: s.clickRipples,
-    hud: s.hudStyle !== 'off',
-    hudStyle: s.hudStyle,
-    nowPlaying: s.nowPlaying,
-    paused: s.paused,
-    allowSleep: s.allowSleep,
-    sleepAfter: s.sleepAfter,
-    look: s.look,
-    intensity: s.intensity,
-    cameraMotion: s.cameraMotion,
-    onBattery: false, // a phone always is; the quality setting is the power choice here
-    covered: hidden,
-    nativeAudio: s.source !== 'demo',
-    sceneMeta: pageMeta(meta),
-    palette: paletteOf(meta),
-    fallbackMeta: pageMeta(byId.get('machina') || scenes[0]),
-    wallpaperOptions: {},
-    telemetry,
-    displayHz: 0, // measured by the page
-    hudInset: hudInset(),
-    hudCorner: 'auto',
-  };
+  return pageSettings(settings, { meta: current(), fallbackMeta: byId.get('machina') || scenes[0], covered: hidden, telemetry, hudInset: hudInset() });
 }
 
 // ------------------------------------------------------------------ the bridge
-
-// One wallpaper page while it lives. Settings, the covered state and the song are states, not
-// events: what arrives before the page listens is kept and handed over (src/main/preload.js, sticky).
-const STICKY = new Set(['settings', 'covered', 'nowPlaying']);
-
-class Page {
-  constructor(win) {
-    this.win = win;
-    this.alive = true;
-    this.listeners = {};
-    this.waiting = {};
-  }
-
-  on(channel, fn) {
-    (this.listeners[channel] ||= []).push(fn);
-    if (!STICKY.has(channel) || !(channel in this.waiting)) return;
-    const value = this.waiting[channel];
-    delete this.waiting[channel];
-    Promise.resolve().then(() => { if (this.alive) fn(value); });
-  }
-
-  emit(channel, payload) {
-    if (!this.alive) return;
-    const list = this.listeners[channel];
-    if (!list || !list.length) {
-      if (STICKY.has(channel)) this.waiting[channel] = payload;
-      return;
-    }
-    for (const fn of list) {
-      try {
-        fn(payload);
-      } catch (err) {
-        log(`page listener (${channel}) failed: ${err && err.message}`);
-      }
-    }
-  }
-
-  pcm(rate, samples) {
-    const list = this.alive && this.listeners.pcm;
-    if (list) for (const fn of list) fn(rate, samples);
-  }
-
-  // Plain data made in the page's own realm, so nothing it keeps belongs to this one.
-  clone(value) {
-    try {
-      return this.win.JSON.parse(JSON.stringify(value));
-    } catch {
-      return JSON.parse(JSON.stringify(value));
-    }
-  }
-}
 
 let page = null;
 
 window.MachinaShell = {
   connect(win) {
     if (page) page.alive = false;
-    const self = new Page(win);
+    const self = new Page(win, log);
     page = self;
     self.waiting.nowPlaying = sound.nowPlaying;
     win.addEventListener('pagehide', () => {
       self.alive = false;
       if (page === self) page = null;
     });
-    return {
+    return bridge(self, {
       demo: settings.source === 'demo',
-      snapshot: false,
-      snapshotAt: 3.4,
-      wallpaper: true,
-      // The answer holds the settings and the covered state: what was kept is older.
-      getSettings: async () => {
-        delete self.waiting.settings;
-        delete self.waiting.covered;
-        return self.clone(rendererSettings());
-      },
-      onSettings: (fn) => self.on('settings', fn),
-      onCursor: (fn) => self.on('cursor', fn),
-      onCovered: (fn) => self.on('covered', fn),
-      onPcm: (fn) => self.on('pcm', fn),
-      onClick: (fn) => self.on('click', fn),
-      onNowPlaying: (fn) => self.on('nowPlaying', fn),
+      settings: rendererSettings,
       telemetry: (data) => ui.telemetry(data),
-      log: (msg) => console.log(`[renderer] ${msg}`),
-      snapshotReady() {},
-      sceneFailed: (id, message) => sceneFailed(String(id), String(message)),
-    };
+      sceneFailed,
+      log: (msg) => console.log(msg),
+    });
   },
 };
 
@@ -297,6 +198,21 @@ function stopSystem() {
   sound.halt('Not sharing. Tap Start to listen to this phone again.');
 }
 
+// Android: the system's preview of the live wallpaper (MachinaWallpaperService), which shows the
+// world from the saved settings. Saved now, so the preview has the latest.
+async function setWallpaper() {
+  if (!Machina || !features.liveWallpaper) return;
+  await store.flush();
+  try {
+    const { wallpaper } = await Machina.setWallpaper();
+    if (wallpaper && !features.wallpaper) toast('Machina is your wallpaper now.');
+    features.wallpaper = !!wallpaper;
+  } catch (err) {
+    toast((err && err.message) || 'The wallpaper picker could not open.', true);
+  }
+  ui.render();
+}
+
 const songs = $('#songs');
 function pickSongs() {
   songs.value = '';
@@ -346,6 +262,7 @@ const ui = new Controls({
   go,
   useSource,
   stopSystem,
+  setWallpaper,
   pickSongs,
   togglePause: () => set('paused', !settings.paused),
   telemetryWanted(on) {
@@ -448,6 +365,14 @@ async function setHidden(h) {
   } else {
     await sound.resume();
     if (settings.keepAwake) keepAwake(true);
+    // The wallpaper may have been changed in the system's settings meanwhile.
+    if (features.liveWallpaper) {
+      nativeFeatures().then((f) => {
+        if (f.wallpaper === features.wallpaper) return;
+        features.wallpaper = f.wallpaper;
+        ui.render();
+      });
+    }
   }
 }
 document.addEventListener('visibilitychange', () => setHidden(document.hidden));
@@ -487,6 +412,8 @@ if (!settings.welcomed) {
     await useSource(source);
     hint('Hold anywhere, or tap the gear, for worlds, colors and settings.');
   });
+} else if (settings.source === 'system' && features.sharing) {
+  sound.use('system'); // still sharing, kept on for the live wallpaper while the app was closed
 } else if (settings.source === 'system') {
   // Android asks again each time before sharing what the phone plays.
   sound.standBy('system', 'Tap Start to listen to what this phone plays.');

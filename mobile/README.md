@@ -42,7 +42,7 @@ The controls have five pages.
 
 | Page | What it does |
 | --- | --- |
-| Worlds | Every world with its preview. Tap one to go there. Previous, Pause, Next and Random sit at the top of every page. |
+| Worlds | Every world with its preview. Tap one to go there. Previous, Pause, Next and Random sit at the top of every page. On Android, Set as wallpaper sits above the worlds. |
 | Colors | The color sets of the world on screen, applied as you tap. |
 | Sound | What the singer listens to, the sensitivity, and a live meter of what Machina hears. |
 | Look | Quality, frame rate, the readout's style, beat flash, brightness, glow, film grain, scanlines, color fringing, vignette and camera motion. Switches for eyes following your finger, ripples, falling asleep when quiet and after how long, and keeping the screen on. |
@@ -58,6 +58,26 @@ The phone keeps your settings. On the first start Machina asks what the singer s
 | Demo beat | The built-in test song | yes | yes |
 
 "This phone" uses Android's playback capture. Android asks to share the screen. Pick Entire screen. Machina takes only the sound, never the picture, and a notification with a Stop button shows while it listens. Apps that keep their sound private, like some video and banking apps, stay silent. Android asks again each time the app starts.
+
+## Machina as your wallpaper (Android)
+
+On Android, Machina can be the live wallpaper behind your home screen and on your lock screen. iOS doesn't let apps make live wallpapers.
+
+1. Open the controls and stay on Worlds. Tap Set as wallpaper, above the worlds.
+2. Android shows its preview of the wallpaper. Tap Set wallpaper and pick the home screen, the lock screen or both.
+
+The wallpaper shows the world, the colors and the look you picked in the app, and it changes when you pick another world there. Drag a finger across the home screen and the singer looks at it. Tap an empty spot for a ripple. It draws at most 30 frames a second. While an app covers it or the screen is off, it doesn't draw or listen at all. Android's wallpaper colors come from the world's palette.
+
+What the wallpaper hears follows the source picked in the app.
+
+| Source in the app | The wallpaper hears |
+| --- | --- |
+| The room | The microphone, while the wallpaper is on screen |
+| This phone | What other apps play, while sharing is on. Start sharing in the app. It stays on after you close the app, until you tap Stop in its notification or the phone restarts |
+| My music | The demo beat. The songs play only inside the app |
+| Demo beat | The demo beat |
+
+A wallpaper can't ask for permissions, so "The room" also falls back to the demo beat until the app has the microphone.
 
 ## Build from source
 
@@ -107,15 +127,18 @@ Git ignores both files. `node scripts/gradle.js assembleRelease` then writes `di
 
 On Windows, Electron's main process owns the settings, captures the sound and tells the wallpaper page `src/renderer/index.html` what the cursor does. It talks to the page through `window.machina`, defined in `src/main/preload.js`. On a phone, the app's shell page does that job, and the wallpaper page runs unchanged in a frame inside it.
 
+The Android live wallpaper runs the same `www/` with a shell page of its own, `web/wallpaper.html`, which has no controls. A wallpaper draws into a surface, not into a view. So `MachinaWallpaperService` makes a private virtual display on that surface and shows a web view on it, which reads `www/` from the APK through `WebViewAssetLoader`. Each wallpaper (home, lock, the picker's preview) gets its own display and web view.
+
 | Part | Where |
 | --- | --- |
 | Copies the renderer, three.js and the logo into `www/`, adds the bridge line to the wallpaper page, lists the worlds | `scripts/build-web.js` |
-| The shell. Settings, worlds, colors, touch, the app's lifecycle, the back button | `web/index.html`, `web/mobile/shell.js` |
+| The shell. Settings, worlds, colors, touch, the app's lifecycle, the back button, Set as wallpaper | `web/index.html`, `web/mobile/shell.js` |
 | The controls and the first-start chooser, with the desktop settings window's icons | `web/mobile/ui.js`, `web/mobile/shell.css` |
-| `window.machina` for the wallpaper page, the same interface the desktop preload gives it | `web/mobile/bridge.js` in the frame, `MachinaShell.connect()` in `shell.js` |
+| `window.machina` for the wallpaper page, the same interface the desktop preload gives it | `web/mobile/bridge.js` in the frame, `MachinaShell.connect()` in `shell.js` and `wallpaper.js`, both built on `web/mobile/page.js` |
+| The live wallpaper's shell. The app's saved settings at 30 fps, touches from Android, the microphone or the phone's sound | `web/wallpaper.html`, `web/mobile/wallpaper.js` |
 | The four sound sources. Each ends as the mono PCM the desktop audio engine analyses | `web/mobile/sound.js`, `web/mobile/pcm-tap.js` |
 | Settings storage through Capacitor Preferences, and the rules for each value | `web/mobile/store.js` |
-| Android. Full screen under the notch, keeping the screen on, playback capture in a foreground service | `android/app/src/main/java/com/machina/wallpaper/` |
+| Android. Full screen under the notch, keeping the screen on, playback capture in a foreground service, the live wallpaper service and its picker | `android/app/src/main/java/com/machina/wallpaper/` |
 | iOS. Full screen without the status bar, keeping the screen on, the audio session | `ios/App/App/AppDelegate.swift` |
 | App id, the web folder, the system bars | `capacitor.config.json` |
 
@@ -123,8 +146,11 @@ On Windows, Electron's main process owns the settings, captures the sound and te
 
 ## Not done yet
 
-- Phones run Machina as an app. It is not the wallpaper behind the home screen. iOS doesn't let apps set live wallpapers at all. Android does, but that needs a native wallpaper service that hosts the same web view, and it isn't built yet.
+- The live wallpaper is Android only. iOS doesn't let apps set live wallpapers at all.
 - Nobody has built or run the iOS app yet, since this repository has only been worked on from Windows. The Android app was built and tried on the Android 17 emulator: every world, all four sources, rotation and the back button.
+- The live wallpaper was tried on the same emulator: the picker's preview, the home screen, touches, the demo beat, the microphone, This phone, an app covering it and the screen turning off. The emulator has no lock screen set up, so nobody has seen it there yet, though Android lists Machina for both.
+- On the home screen the singer sits where it does in the app, low on a portrait screen, so app icons and the dock cover part of it. Moving it up would take a framing option in the renderer, which the desktop app shares.
+- A world takes a few seconds to build after you pick it, about 9 for Aiko on the emulator. Go home sooner and the wallpaper shows the last world's blurred frame until the new one is ready.
 - Machina forgets the songs picked under "My music" when it closes.
 - The heavier worlds (Oni, Calavera, Draco, Xeno, Aiko) run as smoothly as the phone's graphics chip allows. Balanced is the default quality, and Android phones with little memory start on Saver.
 - Added wallpapers, meaning videos, pictures, web wallpapers, portraits and `.machina` packages, are desktop-only for now.

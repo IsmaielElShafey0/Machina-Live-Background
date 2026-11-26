@@ -32,6 +32,20 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
+        <!-- The live wallpaper: a world behind the home screen and on the lock screen. -->
+        <service
+            android:name=".MachinaWallpaperService"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_WALLPAPER"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/machina_wallpaper" />
+        </service>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -56,6 +70,17 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.software.live_wallpaper" android:required="false" />
+
+    <!-- "Set as wallpaper" opens the system's wallpaper picker. -->
+    <queries>
+        <intent>
+            <action android:name="android.service.wallpaper.CHANGE_LIVE_WALLPAPER" />
+        </intent>
+        <intent>
+            <action android:name="android.service.wallpaper.LIVE_WALLPAPER_CHOOSER" />
+        </intent>
+    </queries>
     <!-- WebGL 2 runs on OpenGL ES 3. -->
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
 </manifest>

@@ -4,4 +4,5 @@
     <string name="title_activity_main">Machina</string>
     <string name="package_name">com.machina.wallpaper</string>
     <string name="custom_url_scheme">com.machina.wallpaper</string>
+    <string name="wallpaper_description">The singing world you picked in Machina, behind your apps and on the lock screen.</string>
 </resources>

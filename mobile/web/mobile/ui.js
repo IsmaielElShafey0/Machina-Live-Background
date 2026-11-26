@@ -39,6 +39,14 @@ const LOOK = [
   ['fringe', 'Color fringing', 0, 2, 0.05],
   ['vignette', 'Vignette', 0, 2, 0.05],
 ];
+// What the live wallpaper hears, by the app's source (mobile/page.js, wallpaperSettings).
+const WALL_HEARS = {
+  mic: 'It listens to the room while you can see it.',
+  system: 'It hears what this phone plays while sharing is on.',
+  music: 'My music plays only in the app, so there it sings to the demo beat.',
+  demo: 'It sings to the demo beat.',
+};
+
 const STATUS = {
   live: ['Listening', 'live'],
   starting: ['Starting…', ''],
@@ -174,6 +182,22 @@ export class Controls {
       el('span', { class: 'world-text' }, el('span', { class: 'world-name', text: title }), el('span', { class: 'world-tag', text: tag || m.description || '' })));
     });
     $('#worlds').replaceChildren(...cards);
+    this._wall();
+  }
+
+  // Android: "Set as wallpaper" opens the system's picker on Machina's live wallpaper.
+  _wall() {
+    const { app } = this;
+    const box = $('#wall');
+    box.hidden = !app.features.liveWallpaper;
+    if (box.hidden) return;
+    const on = app.features.wallpaper;
+    box.replaceChildren(el('div', { class: 'panel wall' },
+      el('span', { class: 'ico-wrap' }, icon('image')),
+      el('span', { class: 'wall-text' },
+        el('b', { text: on ? 'Machina is your wallpaper' : 'Your wallpaper' }),
+        el('span', { text: `${on ? 'This world sings' : 'Make this world sing'} on your home and lock screen. ${WALL_HEARS[app.settings.source] || ''}` })),
+      el('button', { class: on ? 'btn' : 'btn primary', type: 'button', onclick: () => app.setWallpaper() }, on ? 'Change' : 'Set as wallpaper')));
   }
 
   _colors() {

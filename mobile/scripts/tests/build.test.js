@@ -47,8 +47,8 @@ test('three.js and the addons the scenes import are shipped', () => {
   }
 });
 
-test('the shell finds its Capacitor runtime and icons', () => {
-  for (const file of ['index.html', 'mobile/vendor/capacitor.js', 'src/settings/icons.js', 'assets/logo.svg', 'mobile/pcm-tap.js']) {
+test('the shell finds its Capacitor runtime and icons, and the live wallpaper its page', () => {
+  for (const file of ['index.html', 'mobile/vendor/capacitor.js', 'src/settings/icons.js', 'assets/logo.svg', 'mobile/pcm-tap.js', 'mobile/page.js', 'wallpaper.html', 'mobile/wallpaper.js']) {
     assert.ok(fs.existsSync(path.join(WWW, file)), file);
   }
 });

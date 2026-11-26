@@ -1,7 +1,7 @@
 // The phone's native side, through Capacitor: lifecycle and the back button (@capacitor/app),
 // storage (@capacitor/preferences) and Machina's own plugin (keep the screen on; Android: capture
-// what the phone plays). In a desktop browser, which is how the shell is tried out
-// (npm run serve), each one is missing and the shell does without.
+// what the phone plays, open the live wallpaper's picker). In a desktop browser, which is how the
+// shell is tried out (npm run serve), each one is missing and the shell does without.
 
 const cap = typeof window !== 'undefined' ? window.Capacitor : undefined; // (no window: the unit tests)
 
@@ -23,7 +23,9 @@ export const Machina = plugin('Machina');
 
 // What this phone can do that the shell needs to know before offering it.
 export async function features() {
-  const out = { systemAudio: false, systemAudioWhy: 'Only Android 10 and newer can share what other apps play.', keepAwake: false, sdk: 0 };
+  // sharing: Android still shares what the phone plays (kept on for the live wallpaper). liveWallpaper:
+  // Machina can be the wallpaper (Android); wallpaper: it is, on the home or lock screen.
+  const out = { systemAudio: false, systemAudioWhy: 'Only Android 10 and newer can share what other apps play.', keepAwake: false, sharing: false, liveWallpaper: false, wallpaper: false, sdk: 0 };
   if (!Machina) return out;
   try {
     return { ...out, ...(await Machina.getInfo()) };

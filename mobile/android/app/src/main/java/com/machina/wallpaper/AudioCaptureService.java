@@ -24,12 +24,15 @@ import androidx.annotation.RequiresApi;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.ServiceCompat;
 import androidx.core.content.IntentCompat;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArraySet;
 
 /**
  * Hears what the phone plays while the user shares it (Android 10+ playback capture). Android only
  * hands that sound to a foreground service of the media projection type, with a notification
- * showing the whole time; its Stop button, the system's own stop, or the app ending all stop it.
- * Audio of apps that opt out of capture (some video and banking apps) never arrives.
+ * showing the whole time; its Stop button, the system's own stop, or the app ending all stop it
+ * (unless the live wallpaper still listens, MachinaWallpaperService). Audio of apps that opt out of
+ * capture (some video and banking apps) never arrives.
  */
 public class AudioCaptureService extends Service {
 
@@ -39,18 +42,32 @@ public class AudioCaptureService extends Service {
         void onCapturePcm(int rate, String base64);
 
         void onCaptureStopped(String message, boolean error);
+
+        // False while the listener would only drop the samples: they are not encoded for it.
+        default boolean wantsPcm() {
+            return true;
+        }
     }
 
     static final String EXTRA_CODE = "code";
     static final String EXTRA_DATA = "data";
     static final String ACTION_STOP = "com.machina.wallpaper.STOP_LISTENING";
-    static volatile Listener listener;
+    // The app's page (MachinaPlugin) and the live wallpaper's (MachinaWallpaperService).
+    private static final Set<Listener> listeners = new CopyOnWriteArraySet<>();
     static volatile boolean running;
+
+    static void addListener(Listener l) {
+        listeners.add(l);
+    }
+
+    static void removeListener(Listener l) {
+        listeners.remove(l);
+    }
 
     private static final String TAG = "MachinaCapture";
     private static final String CHANNEL = "listening";
     private static final int NOTIFICATION = 7;
-    private static final int RATE = 48000;
+    static final int RATE = 48000;
     private static final int BATCH = 960; // 20 ms per message to the page
 
     private MediaProjection projection;
@@ -169,8 +186,7 @@ public class AudioCaptureService extends Service {
         final AudioRecord source = record;
         pump = new Thread(() -> pump(source), "machina-capture");
         pump.start();
-        Listener l = listener;
-        if (l != null) {
+        for (Listener l : listeners) {
             l.onCaptureStarted(RATE);
         }
     }
@@ -193,9 +209,15 @@ public class AudioCaptureService extends Service {
                 bytes[2 * i] = (byte) samples[i];
                 bytes[2 * i + 1] = (byte) (samples[i] >> 8);
             }
-            Listener l = listener;
-            if (l != null) {
-                l.onCapturePcm(RATE, Base64.encodeToString(bytes, 0, n * 2, Base64.NO_WRAP));
+            String base64 = null;
+            for (Listener l : listeners) {
+                if (!l.wantsPcm()) {
+                    continue;
+                }
+                if (base64 == null) {
+                    base64 = Base64.encodeToString(bytes, 0, n * 2, Base64.NO_WRAP);
+                }
+                l.onCapturePcm(RATE, base64);
             }
         }
     }
@@ -238,9 +260,10 @@ public class AudioCaptureService extends Service {
         running = false;
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
         stopSelf();
-        Listener l = listener;
-        if (l != null && (wasRunning || error)) {
-            l.onCaptureStopped(message, error);
+        if (wasRunning || error) {
+            for (Listener l : listeners) {
+                l.onCaptureStopped(message, error);
+            }
         }
     }
 

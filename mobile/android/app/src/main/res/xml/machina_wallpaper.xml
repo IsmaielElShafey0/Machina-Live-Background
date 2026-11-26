@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The live wallpaper's entry in the wallpaper picker (MachinaWallpaperService). Settings opens
+     the app, where the world, its colors and what the singer hears are chosen. -->
+<wallpaper xmlns:android="http://schemas.android.com/apk/res/android"
+    android:author="@string/app_name"
+    android:description="@string/wallpaper_description"
+    android:settingsActivity="com.machina.wallpaper.MainActivity"
+    android:thumbnail="@drawable/wallpaper_thumb" />
