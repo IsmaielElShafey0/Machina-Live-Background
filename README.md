@@ -49,6 +49,11 @@ You can also make up to 12 color sets of your own for each world.
 
 Version 1.2.0 added your own wallpapers: videos, pictures, web wallpapers, singing portraits and Machina packages. The full history is in `src/settings/changelog.json`, which the About page shows.
 
+## On phones
+
+Android and iOS versions are in development on the [`mobile-smooth`](https://github.com/IsmaielElShafey0/Machina-Live-Background/tree/mobile-smooth) branch, including Machina as an Android live wallpaper.
+
+
 ## The settings window
 
 ![The settings window on the Library page, with all seven worlds and the color sets of the one that is playing](docs/readme/settings.png)
@@ -169,3 +174,11 @@ Create `src/renderer/scenes/<id>/` with a `scene.json` manifest and an `index.js
 - **Nothing shows on the desktop.** If a maximized window is in front, the wallpaper pauses on purpose. Minimize the window or press Win+D.
 - **Something else.** `%APPDATA%\Machina\logs\machina.log` (512 KB, with the previous one next to it) has every message of the main process and the wallpaper page. **Copy diagnostics** in the settings window collects the version, Windows build, displays, GPU, the wallpaper and audio state, the settings and the last 200 log lines, with the account name taken out. An added wallpaper that fails to load, or keeps crashing or hanging the page, is set aside for the session and the desktop shows Machina.
 - **Multiple monitors.** The wallpaper runs on the primary display.
+
+## Privacy
+
+Machina listens to your computer's sound output only to animate the wallpaper. It analyzes the audio on your computer and never records, stores or sends it. It collects no personal data, and your settings and added wallpapers stay on your computer.
+
+## License
+
+Free for personal and other non-commercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You may not sell it or use it for any commercial purpose.
