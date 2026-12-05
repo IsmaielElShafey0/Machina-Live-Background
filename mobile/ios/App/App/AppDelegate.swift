@@ -71,7 +71,8 @@ public class MachinaPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "getInfo", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setKeepAwake", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "startSystemAudio", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "stopSystemAudio", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "stopSystemAudio", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "settingsSaved", returnType: CAPPluginReturnPromise)
     ]
 
     @objc func getInfo(_ call: CAPPluginCall) {
@@ -96,6 +97,11 @@ public class MachinaPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func stopSystemAudio(_ call: CAPPluginCall) {
+        call.resolve()
+    }
+
+    // Android passes saved settings to its live wallpaper; an iPhone has none to tell.
+    @objc func settingsSaved(_ call: CAPPluginCall) {
         call.resolve()
     }
 }

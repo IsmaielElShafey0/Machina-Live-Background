@@ -15,44 +15,65 @@ import android.media.AudioRecord;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
-import android.util.Base64;
+import android.os.Message;
+import android.os.Messenger;
+import android.os.RemoteException;
 import android.util.Log;
 import androidx.annotation.RequiresApi;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.ServiceCompat;
 import androidx.core.content.IntentCompat;
+import java.util.Arrays;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArraySet;
 
 /**
  * Hears what the phone plays while the user shares it (Android 10+ playback capture). Android only
  * hands that sound to a foreground service of the media projection type, with a notification
  * showing the whole time; its Stop button, the system's own stop, or the app ending all stop it
- * (unless the live wallpaper still listens, MachinaWallpaperService). Audio of apps that opt out of
- * capture (some video and banking apps) never arrives.
+ * (unless the live wallpaper still listens). Audio of apps that opt out of capture (some video and
+ * banking apps) never arrives.
+ *
+ * The app's page hears it in this process (Listener). The live wallpaper runs in a process of its
+ * own (":wallpaper"), so it binds to this service and talks to it through Messengers
+ * (SystemAudioLink): HELLO says it is there and whether it wants the samples now, BYE that it is
+ * gone; STATE and PCM come back.
  */
 public class AudioCaptureService extends Service {
 
     interface Listener {
         void onCaptureStarted(int rate);
 
-        void onCapturePcm(int rate, String base64);
+        // The first length bytes of pcm: 16-bit little-endian mono at rate. The array is the
+        // capture's own and is filled again for the next chunk. Never digital silence.
+        void onCapturePcm(int rate, byte[] pcm, int length);
 
         void onCaptureStopped(String message, boolean error);
 
-        // False while the listener would only drop the samples: they are not encoded for it.
+        // False while the listener would only drop the samples: they are not handed to it.
         default boolean wantsPcm() {
             return true;
         }
     }
 
+    // For the pages that take the samples as text ("pcm" events, a script call).
+    static String base64(byte[] pcm, int length) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            return java.util.Base64.getEncoder().encodeToString(length == pcm.length ? pcm : Arrays.copyOf(pcm, length));
+        }
+        return android.util.Base64.encodeToString(pcm, 0, length, android.util.Base64.NO_WRAP);
+    }
+
     static final String EXTRA_CODE = "code";
     static final String EXTRA_DATA = "data";
     static final String ACTION_STOP = "com.machina.wallpaper.STOP_LISTENING";
-    // The app's page (MachinaPlugin) and the live wallpaper's (MachinaWallpaperService).
+    // The app's page (MachinaPlugin), in this process.
     private static final Set<Listener> listeners = new CopyOnWriteArraySet<>();
     static volatile boolean running;
 
@@ -64,12 +85,32 @@ public class AudioCaptureService extends Service {
         listeners.remove(l);
     }
 
+    // From the live wallpaper (SystemAudioLink): replyTo is its Messenger; arg1 is 1 when it wants
+    // the samples now (it can be seen), 0 when it only wants sharing kept on for it.
+    static final int MSG_HELLO = 1;
+    static final int MSG_BYE = 2; // replyTo
+    // To the live wallpaper: arg1 is 1 while this phone is heard, 0 once it is not.
+    static final int MSG_STATE = 3;
+    // To the live wallpaper: arg1 is the sample rate; KEY_PCM holds 16-bit little-endian mono.
+    static final int MSG_PCM = 4;
+    static final String KEY_PCM = "pcm";
+
+    // The live wallpaper's engines, each with whether it wants the samples now.
+    private static final Map<Messenger, Boolean> remotes = new ConcurrentHashMap<>();
+    private static final Map<Messenger, IBinder.DeathRecipient> deaths = new ConcurrentHashMap<>();
+
+    // True while a live wallpaper listens too: the app leaves sharing on for it when it closes.
+    static boolean hasRemoteListeners() {
+        return !remotes.isEmpty();
+    }
+
     private static final String TAG = "MachinaCapture";
     private static final String CHANNEL = "listening";
     private static final int NOTIFICATION = 7;
     static final int RATE = 48000;
     private static final int BATCH = 960; // 20 ms per message to the page
 
+    private final Messenger inbox = new Messenger(new Handler(Looper.getMainLooper(), this::onMessage));
     private MediaProjection projection;
     private MediaProjection.Callback projectionCallback;
     private AudioRecord record;
@@ -77,9 +118,69 @@ public class AudioCaptureService extends Service {
     private volatile boolean pumping;
     private boolean ended = true;
 
+    // Only the live wallpaper binds, and never to start this service (it binds with no flags).
     @Override
     public IBinder onBind(Intent intent) {
-        return null;
+        return inbox.getBinder();
+    }
+
+    private boolean onMessage(Message msg) {
+        Messenger client = msg.replyTo;
+        if (client == null) {
+            return false;
+        }
+        switch (msg.what) {
+            case MSG_HELLO:
+                boolean known = remotes.containsKey(client);
+                remotes.put(client, msg.arg1 == 1);
+                if (!known) {
+                    watch(client);
+                }
+                send(client, Message.obtain(null, MSG_STATE, running ? 1 : 0, 0));
+                return true;
+            case MSG_BYE:
+                forget(client);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // A wallpaper process that ends without saying goodbye is forgotten too.
+    private static void watch(Messenger client) {
+        IBinder.DeathRecipient death = () -> forget(client);
+        try {
+            client.getBinder().linkToDeath(death, 0);
+            deaths.put(client, death);
+        } catch (RemoteException e) {
+            remotes.remove(client); // already gone
+        }
+    }
+
+    private static void forget(Messenger client) {
+        remotes.remove(client);
+        IBinder.DeathRecipient death = deaths.remove(client);
+        if (death != null) {
+            try {
+                client.getBinder().unlinkToDeath(death, 0);
+            } catch (java.util.NoSuchElementException ignored) {
+                // its process already ended
+            }
+        }
+    }
+
+    private static void send(Messenger client, Message msg) {
+        try {
+            client.send(msg);
+        } catch (RemoteException e) { // DeadObjectException too: the wallpaper's process ended
+            forget(client);
+        }
+    }
+
+    private static void tellRemotes(boolean on) {
+        for (Messenger client : remotes.keySet()) {
+            send(client, Message.obtain(null, MSG_STATE, on ? 1 : 0, 0));
+        }
     }
 
     @Override
@@ -89,7 +190,18 @@ public class AudioCaptureService extends Service {
             return START_NOT_STICKY;
         }
         // The service must be in the foreground, with its type, before the projection is made.
-        goForeground();
+        try {
+            goForeground();
+        } catch (RuntimeException e) {
+            // Android 12+: ForegroundServiceStartNotAllowedException; 14+: SecurityException when
+            // the share's consent is no longer valid for a mediaProjection service.
+            Log.w(TAG, "could not go to the foreground", e);
+            CrashLog.trail("capture: foreground refused: " + e);
+            // Not running from here on (a share from before ends too), everyone told, and the
+            // service stops.
+            end("Android did not let Machina listen (" + e.getMessage() + ").", true);
+            return START_NOT_STICKY;
+        }
         running = true;
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || intent == null) {
             end("Android 10 or newer is needed to hear what other apps play.", true);
@@ -189,6 +301,7 @@ public class AudioCaptureService extends Service {
         for (Listener l : listeners) {
             l.onCaptureStarted(RATE);
         }
+        tellRemotes(true);
     }
 
     private void pump(AudioRecord source) {
@@ -205,19 +318,38 @@ public class AudioCaptureService extends Service {
             if (n == 0) {
                 continue;
             }
+            int any = 0;
             for (int i = 0; i < n; i++) {
+                any |= samples[i];
                 bytes[2 * i] = (byte) samples[i];
                 bytes[2 * i + 1] = (byte) (samples[i] >> 8);
             }
-            String base64 = null;
+            // Digital silence (nothing plays, or only apps that keep their sound private) goes
+            // nowhere: the pages feed silence themselves while no samples come, so what they hear
+            // is the same, without 50 messages a second for nothing. Only exact zeros: quiet
+            // music still goes.
+            if (any == 0) {
+                continue;
+            }
             for (Listener l : listeners) {
-                if (!l.wantsPcm()) {
+                if (l.wantsPcm()) {
+                    l.onCapturePcm(RATE, bytes, n * 2);
+                }
+            }
+            // The live wallpaper gets the bytes, raw, in its own process. One copy serves every
+            // engine: each message is written out as it is sent.
+            Bundle pcm = null;
+            for (Map.Entry<Messenger, Boolean> remote : remotes.entrySet()) {
+                if (!remote.getValue()) {
                     continue;
                 }
-                if (base64 == null) {
-                    base64 = Base64.encodeToString(bytes, 0, n * 2, Base64.NO_WRAP);
+                if (pcm == null) {
+                    pcm = new Bundle();
+                    pcm.putByteArray(KEY_PCM, Arrays.copyOf(bytes, n * 2));
                 }
-                l.onCapturePcm(RATE, base64);
+                Message msg = Message.obtain(null, MSG_PCM, RATE, 0);
+                msg.setData(pcm);
+                send(remote.getKey(), msg);
             }
         }
     }
@@ -264,6 +396,7 @@ public class AudioCaptureService extends Service {
             for (Listener l : listeners) {
                 l.onCaptureStopped(message, error);
             }
+            tellRemotes(false);
         }
     }
 
@@ -273,6 +406,10 @@ public class AudioCaptureService extends Service {
             end("Stopped listening to this phone.", false);
         }
         running = false;
+        // Bound wallpapers lose this service with it, and say hello again to the next one.
+        for (Messenger client : remotes.keySet()) {
+            forget(client);
+        }
         super.onDestroy();
     }
 }

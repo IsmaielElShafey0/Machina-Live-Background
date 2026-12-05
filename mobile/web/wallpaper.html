@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" href="data:,"><!-- no favicon request (the asset loader logs each miss) -->
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <meta name="color-scheme" content="dark">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self' blob: data:; worker-src 'self' blob:">
@@ -9,12 +10,16 @@
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
     #stage { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+    /* The world's preview picture, over the frame until the world draws (wallpaper.js). */
+    #poster { position: fixed; inset: 0; z-index: 1; background: #000 center / cover no-repeat; pointer-events: none; transition: opacity 0.8s ease; }
+    #poster.gone { opacity: 0; visibility: hidden; transition: opacity 0.8s ease, visibility 0s linear 0.8s; }
   </style>
 </head>
 <body>
   <!-- The Android live wallpaper (MachinaWallpaperService.java): the desktop app's wallpaper page,
        unchanged, with the phone bridge in front of it, and no controls. -->
   <iframe id="stage" title="Machina" tabindex="-1"></iframe>
+  <div id="poster"></div>
   <script type="module" src="mobile/wallpaper.js"></script>
 </body>
 </html>

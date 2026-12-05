@@ -1,6 +1,6 @@
 // The phone's settings: the desktop app's (src/main/settings-store.js) where they mean the same
 // thing on a phone, with the same value rules, plus what only a phone has (where the sound comes
-// from, keeping the screen on). Kept with @capacitor/preferences, which the system does not clear
+// from, keeping the screen on, lock screen mode). Kept with @capacitor/preferences, which the system does not clear
 // the way it may clear a web view's storage; localStorage in a desktop browser.
 
 import { Preferences } from './native.js';
@@ -11,6 +11,7 @@ export const DEFAULTS = {
   scene: 'machina',
   palettes: {}, // { [sceneId]: paletteId }
   favorites: [],
+  rungs: {}, // { [sceneId]: [rung, fps, seen?] } the resolution and frame rate each world settled on here (render.js); seen: when the phone last showed that it holds no more than a capped rate (epoch ms)
   quality: 'balanced', // phones run cooler on the lighter tier; High and Ultra are one tap away
   fps: 60,
   sensitivity: 1,
@@ -26,6 +27,12 @@ export const DEFAULTS = {
   cameraMotion: 1,
   source: 'demo', // 'mic' | 'music' | 'system' | 'demo': what the singer hears
   keepAwake: true,
+  sharpFirst: true, // a sharp picture comes before a frame rate above 60 (render.js, floor)
+  wallpaperSharp: false, // the live wallpaper may draw more pixels (page.js, wallpaperRung)
+  wallpaperHold: true, // ...and keeps its picture while the home screen moves (wallpaper.js, hold)
+  lockScreen: false, // Android: the app shows over the phone's lock screen (LockScreen.java, lock.js)
+  lockKeepOn: true, // and keeps the screen on there until the power button
+  lockScene: null, // the lock screen's own world; null: the app's
   welcomed: false,
 };
 
@@ -51,6 +58,12 @@ export const RULES = {
   cameraMotion: inRange(0, 1.5),
   source: oneOf('mic', 'music', 'system', 'demo'),
   keepAwake: isBoolean,
+  sharpFirst: isBoolean,
+  wallpaperSharp: isBoolean,
+  wallpaperHold: isBoolean,
+  lockScreen: isBoolean,
+  lockKeepOn: isBoolean,
+  lockScene: (v) => v === null || isName(v),
   welcomed: isBoolean,
 };
 
@@ -64,6 +77,12 @@ export function clean(raw) {
   for (const [key, rule] of Object.entries(RULES)) if (rule(raw[key])) out[key] = raw[key];
   if (isPlain(raw.palettes)) {
     for (const [scene, palette] of Object.entries(raw.palettes)) if (isName(scene) && isName(palette)) out.palettes[scene] = palette;
+  }
+  // (`levels`, up to 1.3.3, is not read: its rungs stood for other pixel counts.)
+  if (isPlain(raw.rungs)) {
+    for (const [scene, r] of Object.entries(raw.rungs)) {
+      if (isName(scene) && Array.isArray(r) && Number.isInteger(r[0]) && r[0] >= 0 && r[0] <= 12 && typeof r[1] === 'number' && r[1] >= 15 && r[1] <= 240) out.rungs[scene] = Number.isFinite(r[2]) && r[2] > 0 ? [r[0], r[1], Math.round(r[2])] : [r[0], r[1]];
+    }
   }
   if (Array.isArray(raw.favorites)) out.favorites = [...new Set(raw.favorites.filter(isName))].slice(0, 100);
   if (isPlain(raw.look)) {
@@ -100,9 +119,23 @@ async function write(value) {
 }
 
 export class Store {
-  constructor() {
+  // onSaved(json) after each write: the Android live wallpaper runs in a process of its own and
+  // hears about new settings from it (MachinaPlugin.settingsSaved).
+  constructor({ onSaved = null } = {}) {
     this.settings = structuredClone(DEFAULTS);
     this._timer = 0;
+    this.onSaved = onSaved;
+  }
+
+  async _write() {
+    await write(this.settings);
+    if (this.onSaved) {
+      try {
+        await this.onSaved(JSON.stringify(this.settings));
+      } catch {
+        // nobody to tell (no live wallpaper, or a desktop browser)
+      }
+    }
   }
 
   async load() {
@@ -117,11 +150,11 @@ export class Store {
   // A run of changes (a dragged slider) is one write.
   save() {
     clearTimeout(this._timer);
-    this._timer = setTimeout(() => write(this.settings), 250);
+    this._timer = setTimeout(() => this._write(), 250);
   }
 
   flush() {
     clearTimeout(this._timer);
-    return write(this.settings);
+    return this._write();
   }
 }

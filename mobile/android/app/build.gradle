@@ -16,8 +16,8 @@ android {
         applicationId "com.machina.wallpaper"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 10300
-        versionName "1.3.0"
+        versionCode 10305
+        versionName "1.3.5"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -42,6 +42,19 @@ android {
             if (keystore['storeFile']) {
                 signingConfig signingConfigs.release
             }
+        }
+    }
+    // The lock screen's music pill can name the song another player plays only with notification
+    // access, which Android gives to a NotificationListenerService. Google Play Protect refuses
+    // to install an APK from a file when its manifest declares one ("App blocked to protect your
+    // device": 1.3.4 on a realme 12 Pro+). So the service and its manifest entry are in
+    // src/titles, and only a build asked for with -PsongTitles has them. Never hand that one
+    // over as a file (scripts/gradle.js puts "titles" in its name).
+    if (project.hasProperty('songTitles')) {
+        sourceSets {
+            main.java.srcDir 'src/titles/java'
+            debug.manifest.srcFile 'src/titles/AndroidManifest.xml'
+            release.manifest.srcFile 'src/titles/AndroidManifest.xml'
         }
     }
 }

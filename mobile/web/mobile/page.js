@@ -93,10 +93,24 @@ export function paletteFor(settings, meta) {
 export const pageMeta = (m) => m && { ...m, thumb: undefined, thumbs: undefined };
 
 // The same shape src/main/main.js (rendererSettings) sends the desktop's wallpaper page.
-export function rendererSettings(s, { meta, fallbackMeta, covered, telemetry = false, hudInset = null, fps = s.fps }) {
+// What a phone's GPU drops from a quality tier (src/renderer/main.js tierOverrides): multisampling,
+// which a phone's tiled GPU resolves at a high price (FXAA smooths the edges instead), and the
+// reload of old pixels before each pass of the picture pipeline (post.js invalidate). And the
+// tier's own render scale: the rung (render.js) alone says how many pixels a phone renders. With
+// both, Balanced rendered 64% of its rung's pixels and Saver 36% (up to 1.3.3).
+export const PHONE_TIER = { msaa: 0, invalidate: true, scale: 1 };
+
+export function rendererSettings(s, { meta, fallbackMeta, covered, telemetry = false, hudInset = null, fps = s.fps, standbyFps = 0, displayHz = 0, hold = false, render = {} }) {
   return {
+    // How many pixels a frame may cost (src/renderer/main.js resize: maxPixelRatio, renderBudget,
+    // renderScale), from the shell's resolution control (render.js).
+    ...render,
     quality: s.quality,
+    tierOverrides: PHONE_TIER,
     fps,
+    // The rate while nothing is heard (src/renderer/main.js targetFps). The desktop wallpaper
+    // drops to 30 then; the app, which someone is looking at, keeps its own (0: the page's 30).
+    ...(standbyFps > 0 ? { standbyFps } : {}),
     sensitivity: s.sensitivity,
     followMouse: s.followMouse,
     clickRipples: s.clickRipples,
@@ -117,7 +131,12 @@ export function rendererSettings(s, { meta, fallbackMeta, covered, telemetry = f
     fallbackMeta: pageMeta(fallbackMeta),
     wallpaperOptions: {},
     telemetry,
-    displayHz: 0, // measured by the page
+    displayHz, // the panel's rate when Android told it; 0: the page measures it
+    // With that rate known, the page wakes only for the refreshes it draws (main.js sparseFrame):
+    // the ones in between cost a phone's busy main thread a frame each.
+    sparseFrames: true,
+    // The live wallpaper keeps its picture while a finger drags the home screen (main.js holding).
+    hold: hold === true,
     hudInset,
     hudCorner: 'auto',
   };
@@ -134,5 +153,27 @@ export const WALLPAPER_FPS = 30;
 export function wallpaperSettings(s, { microphone = false } = {}) {
   let source = s.source;
   if (source === 'music' || (source === 'mic' && !microphone)) source = 'demo';
-  return { ...s, fps: Math.min(s.fps, WALLPAPER_FPS), source };
+  return { ...s, fps: Math.min(s.fps, WALLPAPER_FPS), appFps: s.fps, source };
+}
+
+// The wallpaper's tier: Balanced at most (no shadow maps, depth of field or light rays: they cost
+// a frame more than they show behind icons), Saver where the app runs it.
+export const wallpaperQuality = (s) => (s.quality === 'battery' ? 'battery' : 'balanced');
+
+// The rung (render.js LEVELS) the wallpaper renders at. Its own frame rate can't say how much of
+// the GPU it takes: 30 frames a second hold long after the home screen has none left. What the app
+// learned can (store.js `rungs`: the rung and the frame rate a world settled on there): the
+// wallpaper gets about a third of that at its own rate. "Sharper live wallpaper" is the user's
+// call for more; a world the app has not measured starts in the middle.
+const WALLPAPER_SHARE = 0.35;
+export function wallpaperRung(s, budgets) {
+  const last = budgets.length - 1;
+  if (s.wallpaperSharp) return Math.min(3, last);
+  const learned = s.rungs && s.rungs[s.scene];
+  if (!Array.isArray(learned) || !Number.isInteger(learned[0]) || !(learned[1] > 0)) return Math.min(5, last);
+  const [level, fps] = learned;
+  const pixels = budgets[Math.min(last, Math.max(0, level))] * (fps / WALLPAPER_FPS) * WALLPAPER_SHARE;
+  let rung = last;
+  for (let i = last; i >= 3; i--) if (budgets[i] <= pixels * 1.05) rung = i; // (1.05: a rung a hair over still counts)
+  return rung;
 }

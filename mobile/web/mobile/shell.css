@@ -84,14 +84,14 @@ h1, h2, h3, p { margin: 0; }
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: rgb(7 8 15 / 0.55);
+  /* No backdrop blur anywhere over the world: the browser would re-blur the live picture behind
+     it on every frame, and a phone's GPU pays for that in frames. */
+  background: rgb(7 8 15 / 0.72);
   box-shadow: 0 0 0 1px rgb(255 255 255 / 0.12), 0 6px 18px rgb(0 0 0 / 0.45);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  transition: opacity 0.5s ease, transform 0.3s var(--ease);
+  transition: opacity 0.5s ease, transform 0.3s var(--ease), visibility 0s;
 }
 .fab img { width: 26px; height: 26px; opacity: 0.92; }
-.fab.away { opacity: 0; pointer-events: none; transform: scale(0.9); }
+.fab.away { opacity: 0; pointer-events: none; transform: scale(0.9); visibility: hidden; transition: opacity 0.5s ease, transform 0.3s var(--ease), visibility 0s linear 0.5s; }
 .fab:active { transform: scale(0.94); }
 
 .hint {
@@ -103,10 +103,8 @@ h1, h2, h3, p { margin: 0; }
   max-width: min(88vw, 420px);
   padding: 10px 16px;
   border-radius: var(--pill);
-  background: rgb(7 8 15 / 0.72);
+  background: rgb(7 8 15 / 0.86);
   box-shadow: 0 0 0 1px var(--hairline-2);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
   color: var(--text);
   font-size: 14px;
   text-align: center;
@@ -134,13 +132,109 @@ h1, h2, h3, p { margin: 0; }
 
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 
+/* ------------------------------------------------------------------ lock screen mode (Android) */
+
+/* Over a locked phone, in place of the gear: a music button (top left) that opens into a pill, a
+   button for the strip of worlds (top right) and a faint lock (bottom). They dim after a few
+   seconds without a touch and then hide, so their pixels rest (lock.js). No blur, as everywhere
+   over the world. */
+.lock { position: fixed; inset: 0; z-index: 5; pointer-events: none; }
+.lock > * { pointer-events: auto; transition: opacity 0.6s ease, visibility 0s; }
+.lock.dim > .lock-media, .lock.dim > .lock-worlds { opacity: 0.35; }
+.lock.off > * { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.6s ease, visibility 0s linear 0.6s; }
+
+.lock-media, .lock-worlds {
+  position: absolute;
+  top: calc(var(--sat) + 12px);
+  background: rgb(7 8 15 / 0.72);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.12), 0 6px 18px rgb(0 0 0 / 0.45);
+}
+.lock-media {
+  left: calc(var(--sal) + 12px);
+  /* open, it stops short of the worlds button */
+  max-width: calc(100% - var(--sal) - var(--sar) - 80px);
+  display: flex;
+  align-items: center;
+  border-radius: var(--pill);
+}
+.lock-worlds { right: calc(var(--sar) + 12px); }
+.lock-btn { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: 50%; color: var(--text); }
+.lock-btn:active, .lock-open:active { transform: scale(0.94); }
+.lock-note.playing { color: var(--accent); }
+.lock-pill { display: flex; align-items: center; min-width: 0; padding-right: 6px; animation: lock-in 0.25s var(--ease); }
+.lock-pill .icon-btn { flex: none; }
+.lock-song { min-width: 0; padding: 0 10px 0 6px; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@keyframes lock-in { from { opacity: 0; transform: translateX(-8px); } }
+
+.lock-open {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--sab) + 18px);
+  translate: -50% 0;
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgb(7 8 15 / 0.45);
+  color: var(--text);
+  opacity: 0.6;
+}
+.lock.dim > .lock-open { opacity: 0.3; }
+.lock.picking > .lock-open { display: none; }
+
+.lock-strip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--sab) + 14px);
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding: 4px calc(var(--sar) + 14px) 4px calc(var(--sal) + 14px);
+  scrollbar-width: none;
+  touch-action: pan-x;
+  overscroll-behavior: contain;
+  animation: rise 0.3s var(--ease);
+}
+.lock-strip::-webkit-scrollbar { display: none; }
+.lock-world {
+  position: relative;
+  flex: none;
+  width: 78px;
+  aspect-ratio: 9 / 16;
+  overflow: hidden;
+  border-radius: var(--r2);
+  background: var(--surface-2);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14), 0 6px 18px rgb(0 0 0 / 0.5);
+}
+.lock-world img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.lock-world span {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 16px 6px 6px;
+  background: linear-gradient(180deg, transparent, rgb(0 0 0 / 0.82));
+  font-size: 11.5px;
+  font-weight: 620;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lock-world[aria-current="true"] { box-shadow: 0 0 0 2px var(--accent), 0 0 18px color-mix(in srgb, var(--a) 35%, transparent); }
+
+/* The gear, its hint and the controls stay away from a locked phone. */
+html.locked .fab, html.locked .hint, html.locked .scrim, html.locked .sheet { display: none; }
+
 /* ------------------------------------------------------------------ the controls */
 
 .scrim {
   position: fixed;
   inset: 0;
   z-index: 10;
-  background: rgb(0 0 0 / 0.18);
+  background: transparent; /* it only catches the tap that closes the controls */
 }
 
 .sheet {
@@ -154,10 +248,8 @@ h1, h2, h3, p { margin: 0; }
   flex-direction: column;
   padding: 0 calc(var(--sar) + 0px) var(--sab) calc(var(--sal) + 0px);
   border-radius: 22px 22px 0 0;
-  background: linear-gradient(180deg, rgb(19 22 39 / 0.94), rgb(9 10 19 / 0.97));
+  background: linear-gradient(180deg, rgb(19 22 39 / 0.985), rgb(9 10 19 / 0.99));
   box-shadow: 0 -1px 0 var(--hairline-2), 0 -24px 60px rgb(0 0 0 / 0.55);
-  -webkit-backdrop-filter: blur(18px) saturate(1.2);
-  backdrop-filter: blur(18px) saturate(1.2);
   transform: translateY(0);
   transition: transform 0.32s var(--ease);
 }
@@ -332,7 +424,13 @@ h1, h2, h3, p { margin: 0; }
 .source[aria-checked="true"] .radio { box-shadow: inset 0 0 0 6px var(--accent); }
 .source:disabled { opacity: 0.45; }
 
-/* The live wallpaper (Android): a card above the worlds. */
+/* The live wallpaper and lock screen mode (Android): cards above the worlds. */
+#lockCard { margin-bottom: 14px; }
+#lockCard .wall:last-child { margin-bottom: 0; }
+/* A line of words, and under it the button for the permission it speaks of. */
+.ask { margin-top: 14px; }
+.ask .note { margin: 0 2px; }
+.ask .btn { margin-top: 8px; }
 .wall { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; }
 .wall .ico-wrap { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 50%; background: rgb(255 255 255 / 0.06); color: var(--accent); }
 .wall-text { flex: 1; min-width: 0; }
@@ -372,10 +470,10 @@ h1, h2, h3, p { margin: 0; }
 
 /* meter */
 .meter { display: flex; align-items: flex-end; gap: 3px; height: 54px; margin-top: 4px; }
-.meter i { flex: 1; height: 100%; border-radius: 2px; background: linear-gradient(0deg, var(--a), var(--b)); transform-origin: bottom; transform: scaleY(0.02); transition: transform 0.08s linear; }
+.meter i { flex: 1; height: 100%; border-radius: 2px; background: linear-gradient(0deg, var(--a), var(--b)); transform-origin: bottom; transform: scaleY(0.02); }
 .levels { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; align-items: center; margin-top: 12px; font-size: 12px; color: var(--text-2); }
 .levels .bar { height: 6px; border-radius: 3px; background: rgb(255 255 255 / 0.08); overflow: hidden; }
-.levels .bar i { display: block; height: 100%; width: 100%; background: var(--accent); transform-origin: left; transform: scaleX(0); transition: transform 0.08s linear; }
+.levels .bar i { display: block; height: 100%; width: 100%; background: var(--accent); transform-origin: left; transform: scaleX(0); }
 .readout { color: var(--text-2); font-size: 13px; font-variant-numeric: tabular-nums; margin-top: 10px; }
 
 /* settings rows */
@@ -435,3 +533,6 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 22p
 .welcome h2 { font-size: 14px; font-weight: 650; color: var(--text-3); letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 10px; }
 .welcome .sources { text-align: left; }
 .welcome-tip { color: var(--text-3); font-size: 13px; margin-top: 18px; }
+.row.still { justify-content: space-between; margin-top: 12px; flex-wrap: nowrap; }
+.row.still .note { margin: 0; flex: 1; }
+.report { margin: 6px 0 10px; padding: 10px 12px; border-radius: var(--r1); background: rgb(255 255 255 / 0.04); box-shadow: 0 0 0 1px var(--hairline); color: var(--text-2); font: 12px/1.5 ui-monospace, "Roboto Mono", Menlo, monospace; white-space: pre-wrap; word-break: break-word; user-select: text; -webkit-user-select: text; }

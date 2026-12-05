@@ -69,6 +69,39 @@ test('renderer settings: the desktop shape, with the chosen colors and the wallp
   assert.strictEqual(rendererSettings({ ...s, palettes: {} }, { meta: META, fallbackMeta: MACHINA }).palette.id, 'ember', 'the world\'s default colors');
 });
 
+test('the wallpaper runs the Balanced tier, or Saver where the app does', async () => {
+  const { wallpaperQuality } = await web('page.js');
+  for (const quality of ['ultra', 'high', 'balanced']) assert.strictEqual(wallpaperQuality({ quality }), 'balanced');
+  assert.strictEqual(wallpaperQuality({ quality: 'battery' }), 'battery');
+});
+
+test('the wallpaper takes its rung from what the app measured for the world', async () => {
+  const { wallpaperRung } = await web('page.js');
+  const budgets = [1.5e6, 1.05e6, 0.78e6, 0.58e6, 0.42e6, 0.3e6, 0.21e6, 0.15e6]; // render.js LEVELS
+  const rung = (rungs, more = {}) => wallpaperRung({ scene: 'oni', rungs, ...more }, budgets);
+  assert.strictEqual(rung(undefined), 5, 'nothing measured: the middle');
+  assert.strictEqual(rung({ machina: [0, 120] }), 5, 'a measure of another world says nothing');
+  assert.strictEqual(rung({ oni: ['0', 120] }), 5, 'not a rung');
+  assert.strictEqual(rung({ oni: [0, 120] }), 3, 'a phone with room to spare: the sharpest a wallpaper goes');
+  assert.strictEqual(rung({ oni: [2, 60] }), 4, '780k at 60: a third of that at 30 is 546k, so 420k');
+  assert.strictEqual(rung({ oni: [4, 60] }), 5, '420k at 60: 294k, so 300k');
+  assert.strictEqual(rung({ oni: [5, 60] }), 6, '300k at 60: 210k');
+  assert.strictEqual(rung({ oni: [5, 30] }), 7, '300k at 30: 105k, so the fewest');
+  assert.strictEqual(rung({ oni: [7, 30] }), 7);
+  assert.strictEqual(rung({ oni: [5, 30, 1764745200000] }), 7, 'the time a cap was last seen changes nothing here');
+  assert.strictEqual(rung({ oni: [7, 30] }, { wallpaperSharp: true }), 3, '"Sharper live wallpaper" is what the user asked for');
+});
+
+test('a phone renders the pixels of its rung whatever the tier, and the hold reaches the page', async () => {
+  const { rendererSettings, PHONE_TIER } = await web('page.js');
+  const { DEFAULTS } = await web('store.js');
+  assert.strictEqual(PHONE_TIER.scale, 1, 'the render scale of the tier is off: Balanced and Saver took 36 to 64% of the pixels of a rung away');
+  const at = (opts) => rendererSettings({ ...DEFAULTS }, { meta: MACHINA, fallbackMeta: MACHINA, ...opts });
+  assert.strictEqual(at({}).tierOverrides.scale, 1);
+  assert.strictEqual(at({}).hold, false);
+  assert.strictEqual(at({ hold: true }).hold, true);
+});
+
 test('the bridge keeps settings and the covered state until the page listens', async () => {
   const { Page, bridge } = await web('page.js');
   const page = new Page({ JSON });
@@ -94,7 +127,7 @@ test('the wallpaper page hosts the renderer and runs wallpaper.js', () => {
   assert.match(html, /<iframe id="stage"/);
   assert.match(html, /src="mobile\/wallpaper\.js"/);
   const js = fs.readFileSync(path.join(MOBILE, 'web', 'mobile', 'wallpaper.js'), 'utf8');
-  assert.match(js, /const RENDERER = 'src\/renderer\/index\.html'/);
+  assert.match(js, /const RENDERER = `src\/renderer\/index\.html/);
   assert.match(js, /window\.MachinaShell = \{/, 'the renderer\'s bridge (mobile/bridge.js) connects to it');
 });
 

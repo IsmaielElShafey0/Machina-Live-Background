@@ -23,6 +23,16 @@ export function decodePcm16(b64) {
   return out;
 }
 
+// The same samples as raw bytes, from Android's binary channel (window.MachinaPcm): no base64 and
+// no JSON on the way. Android is little-endian, as Int16Array reads them.
+export function pcm16ToFloat(buffer) {
+  const n = buffer.byteLength >> 1;
+  const view = new Int16Array(buffer, 0, n);
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = view[i] / 32768;
+  return out;
+}
+
 const songName = (file) => String(file.name || 'Song').replace(/\.[a-z0-9]{1,5}$/i, '').replace(/[_]+/g, ' ').trim() || 'Song';
 
 export class Sound {
@@ -72,7 +82,9 @@ export class Sound {
     if (this.ctx) return this.ctx;
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) throw new Error('This web view has no Web Audio.');
-    this.ctx = new Ctx({ latencyHint: 'interactive' });
+    // 'balanced': its output is muted or music, so the shortest buffers would only cost a phone
+    // a busier audio thread.
+    this.ctx = new Ctx({ latencyHint: 'balanced' });
     this.ctx.addEventListener('statechange', () => {
       // iOS interrupts audio for calls and alarms; pick up again when it lets go.
       if (this.ctx.state === 'interrupted' && !document.hidden) this.ctx.resume().catch(() => {});
@@ -82,8 +94,8 @@ export class Sound {
 
   warm() {
     try {
-      this._makeContext();
-      this.unlock();
+      const ctx = this._makeContext();
+      if (ctx.state !== 'running') ctx.resume().catch(() => {});
     } catch {
       // no Web Audio: the source that needs it says so when it starts
     }
@@ -124,7 +136,7 @@ export class Sound {
 
   // A web view may only start audio from a touch: every touch calls this until it has.
   unlock() {
-    if (this.ctx && this.ctx.state !== 'running' && !document.hidden) this.ctx.resume().catch(() => {});
+    if (this.ctx && this.ctx.state !== 'running' && !document.hidden && (this.source === 'mic' || this.source === 'music')) this.ctx.resume().catch(() => {});
   }
 
   get locked() {
@@ -137,6 +149,8 @@ export class Sound {
     const token = ++this._token;
     await this._stop();
     this.source = source;
+    // The demo and the phone's own audio need no audio thread here.
+    if ((source === 'demo' || source === 'system') && this.ctx && this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
     if (source === 'demo') return this._set('demo');
     this._set('starting');
     try {
@@ -285,6 +299,16 @@ export class Sound {
   async _startSystem(token) {
     if (!Machina) throw new Error('Only the Android app can listen to what other apps play.');
     const handles = [];
+    // The samples come as raw bytes where the web view can take them (MachinaPlugin's MachinaPcm
+    // channel, 48 kHz), else as base64 in a 'pcm' event: Android uses one or the other.
+    const channel = typeof window !== 'undefined' ? window.MachinaPcm : null;
+    if (channel && typeof channel.postMessage === 'function') {
+      channel.onmessage = (e) => {
+        if (e && e.data instanceof ArrayBuffer) this.onPcm(48000, pcm16ToFloat(e.data));
+      };
+      channel.postMessage('hello');
+      handles.push({ remove: async () => { channel.onmessage = null; } });
+    }
     handles.push(await Machina.addListener('pcm', (e) => {
       if (e && e.data) this.onPcm(e.rate || 48000, decodePcm16(e.data));
     }));
@@ -317,7 +341,7 @@ export class Sound {
   }
 
   async resume() {
-    if (this.ctx && this.ctx.state !== 'running') await this.ctx.resume().catch(() => {});
+    if (this.ctx && this.ctx.state !== 'running' && (this.source === 'mic' || this.source === 'music')) await this.ctx.resume().catch(() => {});
     if (this.source === 'mic' && !this.mic && (this.status === 'paused' || this.status === 'live')) {
       const token = ++this._token;
       try {

@@ -84,7 +84,26 @@ function recoverContext(why) {
   setTimeout(() => location.reload(), wait);
 }
 
-const q = QUALITY[settings.quality] || QUALITY.high;
+// A phone (mobile/web/mobile/shell.js) can lighten a tier's picture pipeline for its GPU:
+// tierOverrides replaces a few of the tier's values (multisampling costs a tiled phone GPU far more
+// than a desktop one; and a phone sets how many pixels it renders itself, renderBudget below, so
+// it asks for the tier's own scale to be 1). The tier keeps its name, which scenes use for their
+// mesh detail. The desktop app sends none.
+const TIER_KEYS = { msaa: [0, 4], bloomLevels: [3, 7], dust: [0, 3000], maxFps: [15, 240] };
+function tierFor(name, overrides) {
+  const base = QUALITY[name] || QUALITY.high;
+  if (!overrides || typeof overrides !== 'object') return base;
+  const out = { ...base };
+  for (const [key, [lo, hi]] of Object.entries(TIER_KEYS)) {
+    const v = Number(overrides[key]);
+    if (overrides[key] !== undefined && Number.isFinite(v)) out[key] = Math.round(Math.max(lo, Math.min(hi, v)));
+  }
+  const scale = Number(overrides.scale);
+  if (overrides.scale !== undefined && Number.isFinite(scale)) out.scale = Math.max(0.25, Math.min(1, scale));
+  for (const key of ['dof', 'rays', 'shadows', 'fxaa', 'invalidate']) if (typeof overrides[key] === 'boolean') out[key] = overrides[key];
+  return out;
+}
+const q = tierFor(settings.quality, settings.tierOverrides);
 let renderer;
 try {
   renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
@@ -119,6 +138,7 @@ canvas.addEventListener('webglcontextrestored', () => {
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(30, 16 / 9, 0.1, 80);
 const post = createPost(renderer, scene, camera, q, DEBUG);
+if (DEBUG.has('drawlog')) import('./drawlog.js').then((tool) => tool.install(renderer, bridge.log));
 const hud = new Hud(document.getElementById('hud'));
 const performer = new Performer();
 const rig = new CameraRig(camera);
@@ -272,12 +292,14 @@ function onSettings(s) {
   const changed = JSON.stringify(before) !== JSON.stringify(after);
   const live = changed && active.setOptions && JSON.stringify({ ...before, props: 0 }) === JSON.stringify({ ...after, props: 0 });
   // Compared with what was asked for, so a wallpaper that fell back to Machina doesn't reload on every change.
-  const reload = ('quality' in s && s.quality !== settings.quality) || (s.sceneMeta && s.sceneMeta.id !== requested) || (changed && !live);
+  const retier = 'tierOverrides' in s && JSON.stringify(s.tierOverrides ?? null) !== JSON.stringify(settings.tierOverrides ?? null);
+  const reload = ('quality' in s && s.quality !== settings.quality) || retier || (s.sceneMeta && s.sceneMeta.id !== requested) || (changed && !live);
   settings = { ...settings, ...s };
   if (reload) reloadPage('new scene or quality');
   else {
     applySettings();
     if (live) active.setOptions(after);
+    if (hold.on && settings.hold !== true) release();
   }
 }
 
@@ -333,15 +355,28 @@ function frameCamera() {
 // how many of them the scene itself renders.
 const size = { w: 0, h: 0, dpr: 0, scale: 0, boxW: 0, boxH: 0 };
 
+// A phone (mobile/web/mobile/shell.js) can ask for fewer pixels than the tier gives, and changes
+// them as it goes (its dynamic resolution): maxPixelRatio caps the canvas's own resolution (the
+// browser stretches it to the screen) and renderBudget caps the tier's pixel budget. The desktop
+// app sets neither, so its tiers render as they always have.
+const setting = (key, lo, hi) => {
+  const v = Number(settings[key]);
+  return Number.isFinite(v) && v > 0 ? clamp(v, lo, hi) : null;
+};
+
 function resize() {
-  const dpr = window.devicePixelRatio || 1;
+  const native = window.devicePixelRatio || 1;
+  const cap = setting('maxPixelRatio', 0.5, 8);
+  const dpr = cap ? Math.min(native, cap) : native;
   // The exact device-pixel box when the browser reports one that still fits the window; otherwise
   // the window size times the pixel ratio, which fractional display scaling can leave a pixel off.
-  const exact = size.boxW > 0 && Math.abs(size.boxW - window.innerWidth * dpr) <= dpr + 1 && Math.abs(size.boxH - window.innerHeight * dpr) <= dpr + 1;
+  const exact = dpr === native && size.boxW > 0 && Math.abs(size.boxW - window.innerWidth * dpr) <= dpr + 1 && Math.abs(size.boxH - window.innerHeight * dpr) <= dpr + 1;
   const w = exact ? size.boxW : Math.max(1, Math.round(window.innerWidth * dpr));
   const h = exact ? size.boxH : Math.max(1, Math.round(window.innerHeight * dpr));
   const saver = powerMode() === 'saver';
-  const scale = renderScale(saver ? Math.min(q.scale, QUALITY.battery.scale) : q.scale, saver ? PIXEL_BUDGET.battery : PIXEL_BUDGET[q.name], w * h);
+  const tierBudget = saver ? PIXEL_BUDGET.battery : PIXEL_BUDGET[q.name];
+  const budget = Math.min(tierBudget, setting('renderBudget', 1e4, 1e8) ?? Infinity);
+  const scale = renderScale(saver ? Math.min(q.scale, QUALITY.battery.scale) : q.scale, budget, w * h);
   if (w === size.w && h === size.h && dpr === size.dpr && scale === size.scale) return;
   size.w = w;
   size.h = h;
@@ -505,14 +540,42 @@ const extra = { exposure: 1, punch: 0, focus: 9 };
 const live = { since: 0, frames: 0, ms: 0, fps: 0, cpu: 0 };
 const telemetry = {
   sent: 0,
-  data: { status: '', source: '', level: 0, bass: 0, voice: 0, jaw: 0, beat: 0, beats: 0, silentFor: 0, sleep: 0, fps: 0, ms: 0, bars: new Array(24).fill(0) },
+  data: { status: '', source: '', level: 0, bass: 0, voice: 0, jaw: 0, beat: 0, beats: 0, silentFor: 0, sleep: 0, fps: 0, ms: 0, hz: 0, aim: 0, bars: new Array(24).fill(0) },
 };
+// The refresh rate frame() paces on and the frame rate that gives (every n-th refresh): reported
+// with the telemetry, so a host knows what the page aims at on this display.
+const pacing = { hz: 0, n: 1 };
 let raf = 0;
+// sparseFrame()'s timer and what it has seen (see there).
+const sparse = { timer: 0, waking: false, used: false, frames: 0, late: 0, offUntil: 0, wait: 60000 };
 let frames = 0;
 let failures = 0;
 let lastFailureLog = -1e9;
 let running = null; // unknown until the first setRunning()
 let idleTimer = 0;
+// A phone's live wallpaper asks the page to keep its picture for a moment (settings.hold) while a
+// finger drags the home screen across it: the launcher needs the whole GPU for its own frames
+// then. Nothing is stepped or drawn; the loop looks again ten times a second, and at once when the
+// hold ends (onSettings). The desktop app never asks.
+const hold = { on: false, timer: 0 };
+
+function holding() {
+  if (settings.hold !== true || SNAPSHOT) return false;
+  hold.on = true;
+  raf = 0;
+  clearTimeout(hold.timer);
+  hold.timer = setTimeout(() => {
+    hold.timer = 0;
+    if (running && !raf) raf = requestAnimationFrame(frame);
+  }, 100);
+  return true;
+}
+
+function release() {
+  clearTimeout(hold.timer);
+  hold.timer = 0;
+  if (running && !raf && !sparse.timer) raf = requestAnimationFrame(frame);
+}
 
 function setRunning() {
   if (!booted) return;
@@ -530,6 +593,12 @@ function setRunning() {
     } else {
       cancelAnimationFrame(raf);
       raf = 0;
+      clearTimeout(sparse.timer);
+      sparse.timer = 0;
+      sparse.waking = false;
+      clearTimeout(hold.timer);
+      hold.timer = 0;
+      hold.on = false;
     }
     if (active.setRunning) active.setRunning(run); // videos and web pages play or pause with it
     // Nobody is looking: the moment to start a long session's clock over.
@@ -568,6 +637,8 @@ function sendTelemetry(now, drawing) {
   d.sleep = round3(performer.sleep);
   d.fps = drawing ? Math.round(live.fps * 10) / 10 : 0;
   d.ms = drawing ? Math.round(live.cpu * 100) / 100 : 0;
+  d.hz = Math.round(pacing.hz * 10) / 10;
+  d.aim = Math.round((pacing.hz / pacing.n) * 10) / 10;
   const spectrum = audio.spectrum, group = Math.max(1, Math.floor(spectrum.length / d.bars.length));
   for (let i = 0; i < d.bars.length; i++) {
     let peak = 0;
@@ -710,27 +781,103 @@ function step(dt, now, show = true) {
 function targetFps() {
   let fps = Math.min(Number(settings.fps) || 60, q.maxFps || 1000);
   if (powerMode() === 'saver') fps = Math.min(fps, QUALITY.battery.maxFps);
-  if (performer.sleep > 0.9) fps = Math.min(fps, STANDBY_FPS);
+  // Asleep, a wallpaper nobody watches closely draws slower. A phone's app is watched, and asks
+  // for its own rate (settings.standbyFps); the desktop app sends none.
+  if (performer.sleep > 0.9) fps = Math.min(fps, setting('standbyFps', 15, 240) ?? STANDBY_FPS);
   return fps;
 }
 
 function frame(now) {
+  if (holding()) return;
+  if (hold.on) {
+    // The first frame after a hold: a frame is due now, and the meters start over (the time held
+    // was not a slow frame).
+    hold.on = false;
+    clock.last = now - 1000 / Math.max(1, targetFps());
+    clock.tick = 1e6;
+    pace.reset();
+    sparse.waking = false;
+    live.since = now;
+    live.frames = 0;
+    live.ms = 0;
+  }
+  if (settings.sparseFrames === true && !SNAPSHOT && Number(settings.displayHz) > 0 && now >= sparse.offUntil) sparseFrame(now);
+  else everyRefresh(now);
+}
+
+function everyRefresh(now) {
   raf = requestAnimationFrame(frame);
   if (SNAPSHOT) {
     snapshotFrame(now);
     return;
+  }
+  if (sparse.used) {
+    sparse.used = false;
+    pace.reset(); // the last refresh it saw was frames ago
   }
   // Frame cap: render every n-th refresh of the display, an even cadence on any panel. The app's
   // figure for the display wins while the measured one agrees with it.
   const measured = pace.sample(now);
   const told = Number(settings.displayHz);
   const hz = told > 0 && Math.abs(told - measured) < told * 0.06 ? told : measured;
-  if (++clock.tick < frameDivisor(hz, targetFps())) return;
+  pacing.hz = hz;
+  pacing.n = frameDivisor(hz, targetFps());
+  if (++clock.tick < pacing.n) return;
   clock.tick = 0;
   // rAF timestamps can precede the performance.now() taken in setRunning(): never step backwards.
   const dt = Math.max(0, Math.min(0.1, (now - clock.last) / 1000));
   clock.last = now;
   step(dt, now);
+}
+
+// A phone can ask the page to wake only for the refreshes it draws (settings.sparseFrames, with
+// the display's rate in settings.displayHz; the desktop never asks). Drawing every n-th refresh,
+// the n-1 in between still cost the browser a main-thread frame each: about a millisecond on a
+// phone, where that thread is the limit. After a frame a timer asks for the next one in the middle
+// of the refresh before the one to draw. A frame that comes a refresh early (a browser may start
+// one at once) waits for the next refresh; a page whose timers come late, so that refreshes are
+// missed, wakes for every refresh again for a while.
+function sparseFrame(now) {
+  raf = 0;
+  const woke = sparse.waking;
+  sparse.waking = false;
+  sparse.used = true;
+  const hz = Number(settings.displayHz);
+  const gap = 1000 / hz;
+  pacing.hz = hz;
+  pacing.n = frameDivisor(hz, targetFps());
+  if (now < clock.last + (pacing.n - 0.5) * gap) {
+    raf = requestAnimationFrame(frame); // early: the refresh to draw is the next one
+    return;
+  }
+  if (woke) {
+    sparse.frames++;
+    if (now - clock.last > (pacing.n + 0.5) * gap) sparse.late++;
+    if (sparse.frames >= 60) {
+      if (sparse.late > 3) {
+        sparse.offUntil = now + sparse.wait;
+        bridge.log(`frames: ${sparse.late} of ${sparse.frames} timed wake-ups came late, waking every refresh for ${Math.round(sparse.wait / 1000)} s`);
+        sparse.wait = Math.min(sparse.wait * 2, 600000);
+      }
+      sparse.frames = 0;
+      sparse.late = 0;
+    }
+  }
+  clock.tick = 0;
+  const dt = Math.max(0, Math.min(0.1, (now - clock.last) / 1000));
+  clock.last = now;
+  step(dt, now);
+  if (!running || raf || sparse.timer) return; // stopped meanwhile, or already asked for
+  if (pacing.n < 2) {
+    raf = requestAnimationFrame(frame);
+    return;
+  }
+  sparse.timer = setTimeout(() => {
+    sparse.timer = 0;
+    if (!running) return;
+    sparse.waking = true;
+    raf = requestAnimationFrame(frame);
+  }, Math.max(0, now + (pacing.n - 0.5) * gap - performance.now()));
 }
 
 // The frame a snapshot captures, copied off the canvas into a texture. What the capture grabs is

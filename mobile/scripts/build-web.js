@@ -9,6 +9,7 @@
 //
 //   node scripts/build-web.js            build www/
 //   node scripts/build-web.js --check    build, then verify every copy against its source
+//   node scripts/build-web.js --out=DIR  build into DIR instead (a bench copy next to a running build)
 'use strict';
 
 const fs = require('fs');
@@ -16,7 +17,8 @@ const path = require('path');
 
 const MOBILE = path.join(__dirname, '..');
 const ROOT = path.join(MOBILE, '..');
-const WWW = path.join(MOBILE, 'www');
+const OUT = process.argv.find((a) => a.startsWith('--out='));
+const WWW = OUT ? path.resolve(OUT.slice(6)) : path.join(MOBILE, 'www');
 const WEB = path.join(MOBILE, 'web');
 const THREE = path.join(ROOT, 'node_modules', 'three');
 

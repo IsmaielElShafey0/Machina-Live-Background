@@ -13,6 +13,8 @@ import * as GLSL from './post/shaders.js';
 // The scene, the bloom and the anti-aliasing render at an internal scale; the last pass always
 // presents at the canvas's own pixels. A scene tunes the picture through its `post` object
 // (docs/SCENES.md); every key is optional and the defaults are the classic Machina look.
+// Every pass after the scene is one full-screen triangle, and they all draw inside a single
+// renderer.render() (see draw()): on a phone the CPU, not the GPU, sets the frame rate.
 
 const HALF = THREE.HalfFloatType;
 const NONE = THREE.NoToneMapping;
@@ -59,6 +61,9 @@ function readTier(q, debug) {
   const tier = {
     msaa: q.msaa ?? 4, bloom: q.bloom !== false, fx: q.fx ?? 2, fxaa: q.fxaa !== false,
     dof: q.dof !== false, rays: q.rays !== false, bloomLevels: q.bloomLevels ?? 6, scale: null,
+    // Phones (main.js tierOverrides): tell the GPU each pass overwrites its whole target, so a
+    // tiled GPU skips loading the old pixels into tile memory first. Off unless asked for.
+    invalidate: q.invalidate === true,
   };
   for (const flag in TEST_TIERS) if (debug.has(flag)) Object.assign(tier, TEST_TIERS[flag]);
   if (debug.has('nomsaa')) tier.msaa = 0;
@@ -93,9 +98,10 @@ function softTone(rgb, amount) {
 
 // --view=postlog: what the chain is made of and what it costs (CPU, and GPU where the driver
 // exposes timer queries; scene and post are timed on alternate frames).
-function profiler(renderer) {
+function profiler(renderer, debug) {
   const gl = renderer.getContext();
-  const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+  // (--view=drawlog times each draw with a query of its own, and queries don't nest.)
+  const ext = debug.has('drawlog') ? null : gl.getExtension('EXT_disjoint_timer_query_webgl2');
   const cpu = { scene: 0, post: 0 }, gpu = { scene: 0, post: 0 }, gpuN = { scene: 0, post: 0 };
   const pending = [];
   let frames = 0, mark = 0, open = null, next = 2.9;
@@ -136,7 +142,7 @@ export function createPost(renderer, scene, camera, quality = {}, debug = new Se
   const tier = readTier(quality || {}, debug);
   const fine = tier.bloomLevels >= 6;   // the full-quality glow filters
   const lite = tier.fx < 1;             // the battery tier: every pass at its cheapest
-  const prof = debug.has('postlog') ? profiler(renderer) : null;
+  const prof = debug.has('postlog') ? profiler(renderer, debug) : null;
 
   // ---------------------------------------------------------------- passes
 
@@ -169,6 +175,7 @@ export function createPost(renderer, scene, camera, quality = {}, debug = new Se
     display: pass(GLSL.DISPLAY, displayUniforms(), { UPSCALE: 0 }),   // anti-aliasing (and the finish when nothing is upscaled)
     present: pass(GLSL.DISPLAY, displayUniforms(), { UPSCALE: 1 }),   // upscale to the canvas, then the finish
   };
+  if (debug.has('drawlog')) for (const key in m) m[key].name = key; // what that review calls each pass
   // Swap a material's defines; the shader is only rebuilt when they really changed.
   function define(material, defines) {
     const key = JSON.stringify(defines);
@@ -181,13 +188,51 @@ export function createPost(renderer, scene, camera, quality = {}, debug = new Se
   const triangle = new THREE.BufferGeometry();
   triangle.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
   const tri = new THREE.Mesh(triangle, m.composite);
+  const gl = renderer.getContext();
+  const COLOR0 = [gl.COLOR_ATTACHMENT0];
+  const DEPTH = [gl.DEPTH_ATTACHMENT];
   tri.frustumCulled = false;
   const eye = new THREE.Camera();
+
+  // A renderer.render() per pass repeats all of three.js's setup and teardown each time (matrices,
+  // render state, lights, render list, and a forgotten material and camera, so every pass uploads
+  // them afresh): about a third of the chain's CPU time on a phone. So the passes run once inside
+  // the render() of an empty scene, from its onAfterRender, each drawn with renderBufferDirect():
+  // the same draws into the same targets with the same uniforms, without the setup in between.
+  const runner = new THREE.Scene();
+  const batch = { ready: false, on: false, last: null, error: null };
+  runner.onAfterRender = () => {
+    try { passes(); } catch (err) { batch.error = err; }
+  };
+  // renderBufferDirect() uploads no geometry (render() does): until a frame has gone the full way
+  // the triangle is not on the GPU and would draw black. A restored context has lost it again.
+  renderer.domElement.addEventListener('webglcontextrestored', () => { batch.ready = false; });
+
+  // draw() only draws the full-screen triangle. A pass that renders anything else (a scene, a mesh
+  // of its own) needs render() and cannot run inside the batch: give its frames the full way
+  // (the `full` test in render()).
   function draw(material, target) {
     tri.material = material;
     renderer.setRenderTarget(target);
-    renderer.render(tri, eye);
+    // Every pass is an opaque full-screen triangle: nothing of the target's old content survives.
+    if (tier.invalidate && target) gl.invalidateFramebuffer(gl.FRAMEBUFFER, COLOR0);
+    if (batch.on) {
+      // three.js uploads a material's uniforms only when the material changes: a pass with the same
+      // material as the pass before must ask, or it draws with that pass's inputs.
+      if (material === batch.last) material.uniformsNeedUpdate = true;
+      batch.last = material;
+      renderer.renderBufferDirect(eye, runner, triangle, material, tri, null);
+    } else renderer.render(tri, eye);
     if (prof) prof.passes++;
+  }
+  function batched() {
+    // The scene target unbound first, or render() resolves its multisampling a second time.
+    renderer.setRenderTarget(null);
+    batch.on = true;
+    batch.last = null;
+    try { renderer.render(runner, eye); } finally { batch.on = false; }
+    // A pass that threw is thrown again here, once render() has put three.js's own state back.
+    if (batch.error) { const err = batch.error; batch.error = null; throw err; }
   }
 
   // ---------------------------------------------------------------- targets
@@ -390,6 +435,100 @@ export function createPost(renderer, scene, camera, quality = {}, debug = new Se
     return `canvas=${size.w}x${size.h} internal=${size.iw}x${size.ih} msaa=${tier.msaa} fx=${tier.fx} glowLevels=${plan.bloom ? glow.n : 0} on=${on}`;
   }
 
+  // Every pass after the scene, from the scene target to the canvas.
+  function passes() {
+    const unit = size.unit;
+    const jitter = live.frame * 5.588238;
+
+    if (plan.bloom) {
+      const { n, down, up, share } = glow;
+      m.prefilter.uniforms.tScene.value = sceneRT.texture;
+      draw(m.prefilter, down[0]);
+      for (let k = 1; k < n; k++) {
+        m.down.uniforms.tMap.value = down[k - 1].texture;
+        m.down.uniforms.uTexel.value.set(1 / down[k - 1].width, 1 / down[k - 1].height);
+        draw(m.down, down[k]);
+      }
+      if (plan.rays) {
+        // The light's place on screen; behind the camera it throws nothing.
+        const r = look.rays;
+        _v.fromArray(r.source).applyMatrix4(camera.matrixWorldInverse);
+        const ahead = _v.z < -camera.near;
+        _v.applyMatrix4(camera.projectionMatrix);
+        m.top.uniforms.uRays.value.fromArray(r.tint).multiplyScalar(ahead ? r.strength * 0.3 : 0);
+        if (ahead) {
+          m.rays.uniforms.uSource.value.set(_v.x * 0.5 + 0.5, _v.y * 0.5 + 0.5);
+          m.rays.uniforms.uRays.value.set(0.9, r.decay, r.radius, size.iw / size.ih);
+          draw(m.rays, plan.raysA);
+          // The march is jittered against banding; a soft pass takes the jitter's grain back out.
+          m.soft.uniforms.tMap.value = plan.raysA.texture;
+          m.soft.uniforms.uTexel.value.set(1 / plan.raysA.width, 1 / plan.raysA.height);
+          draw(m.soft, plan.raysB);
+        }
+      }
+      if (plan.streak) {
+        draw(m.streakCut, plan.streakA);
+        m.streakBlur.uniforms.tMap.value = plan.streakA.texture;
+        draw(m.streakBlur, plan.streakB);
+        m.streakBlur.uniforms.tMap.value = plan.streakB.texture;
+        draw(m.streakBlur, plan.streakA);
+      }
+      for (let k = n - 2; k >= 0; k--) {
+        const u = (k === 0 ? m.top : m.up).uniforms;
+        const deepest = k === n - 2;
+        u.tLow.value = (deepest ? down[k + 1] : up[k + 1]).texture;
+        u.tHigh.value = down[k].texture;
+        u.uTexel.value.set(1 / down[k + 1].width, 1 / down[k + 1].height);
+        u.uLow.value.copy(deepest ? share[k + 1] : _one);
+        u.uHigh.value.copy(share[k]);
+        draw(k === 0 ? m.top : m.up, up[k]);
+      }
+      if (glow.out !== up[0]) {
+        m.soft.uniforms.tMap.value = up[0].texture;
+        m.soft.uniforms.uTexel.value.set(1 / up[0].width, 1 / up[0].height);
+        draw(m.soft, glow.out);
+      }
+    }
+
+    const c = m.composite.uniforms;
+    const tone = look.tonemap ?? renderer.toneMapping;
+    const focus = look.dof && look.dof.focus != null ? look.dof.focus : live.focus ?? Math.hypot(camera.position.x, camera.position.z);
+    if (plan.depth) c.uClip.value.set(camera.near, camera.far);
+    if (plan.dof) {
+      const d = look.dof;
+      m.dofPre.uniforms.uClip.value.set(camera.near, camera.far);
+      m.dofPre.uniforms.uDof.value.set(focus, 1 / d.range, d.bokeh);
+      draw(m.dofPre, plan.dofA);
+      m.dofBlur.uniforms.tMap.value = plan.dofA.texture;
+      draw(m.dofBlur, plan.dofB);
+      // A soft pass hides the gather's sampling pattern.
+      m.soft.uniforms.tMap.value = plan.dofB.texture;
+      m.soft.uniforms.uTexel.value.set(1 / plan.dofB.width, 1 / plan.dofB.height);
+      draw(m.soft, plan.dofA);
+      c.uDof.value.set(focus, 1 / d.range, d.maxBlur * unit / 2);
+    }
+    if (plan.heat) {
+      const h = look.heat;
+      c.uHeat.value.set(h.y0, h.y1, live.t * h.speed * 2.2, h.behind === true ? focus + 1 : h.behind ?? 0);
+    }
+    c.uToneMap.value = tone;
+    // Exposure belongs to the tone curve; a picture shown as it is only takes the user's
+    // brightness and the fade.
+    c.toneMappingExposure.value = (tone === NONE ? 1 : look.exposure ?? renderer.toneMappingExposure) * user.brightness * live.fade;
+    c.uBloom.value = live.bloom * GLOW_GAIN;
+    c.uJitter.value = jitter;
+    draw(m.composite, plan.ldr);
+
+    if (plan.ldr) {
+      const last = (plan.second ? m.present : m.display).uniforms;
+      last.uLens.value.x = live.fringe * Math.min(size.w, size.h) / 1080;
+      last.uLens.value.w = jitter;
+      last.uSeed.value = Math.floor(live.t * 24) % 4096;
+      if (plan.first) draw(m.display, plan.aaOut);
+      if (plan.second) draw(m.present, null);
+    }
+  }
+
   // ---------------------------------------------------------------- api
 
   const post = {
@@ -480,106 +619,28 @@ export function createPost(renderer, scene, camera, quality = {}, debug = new Se
       renderer.getDrawingBufferSize(_px);
       if (_px.x !== size.w || _px.y !== size.h) { size.w = _px.x; size.h = _px.y; dirty = true; }
       if (renderer.toneMapping !== plan.seen) dirty = true;
+      // A frame that lays the chain out afresh (new targets, programs, defines) goes the full way.
+      const fresh = dirty;
       if (dirty) rebuild();
       const autoClear = renderer.autoClear;
-      const unit = size.unit;
       live.frame = (live.frame + 1) % 64;
-      const jitter = live.frame * 5.588238;
 
       if (prof) prof.begin('scene');
       renderer.setRenderTarget(sceneRT);
       if (!autoClear) renderer.clear();
       renderer.render(scene, camera);
+      // Nobody reads this depth buffer after the scene (no depth of field or heat): drop it.
+      if (tier.invalidate && !plan.depth && !tier.msaa) gl.invalidateFramebuffer(gl.FRAMEBUFFER, DEPTH);
       if (prof) { prof.end('scene'); prof.begin('post'); }
       renderer.autoClear = false;
 
-      if (plan.bloom) {
-        const { n, down, up, share } = glow;
-        m.prefilter.uniforms.tScene.value = sceneRT.texture;
-        draw(m.prefilter, down[0]);
-        for (let k = 1; k < n; k++) {
-          m.down.uniforms.tMap.value = down[k - 1].texture;
-          m.down.uniforms.uTexel.value.set(1 / down[k - 1].width, 1 / down[k - 1].height);
-          draw(m.down, down[k]);
-        }
-        if (plan.rays) {
-          // The light's place on screen; behind the camera it throws nothing.
-          const r = look.rays;
-          _v.fromArray(r.source).applyMatrix4(camera.matrixWorldInverse);
-          const ahead = _v.z < -camera.near;
-          _v.applyMatrix4(camera.projectionMatrix);
-          m.top.uniforms.uRays.value.fromArray(r.tint).multiplyScalar(ahead ? r.strength * 0.3 : 0);
-          if (ahead) {
-            m.rays.uniforms.uSource.value.set(_v.x * 0.5 + 0.5, _v.y * 0.5 + 0.5);
-            m.rays.uniforms.uRays.value.set(0.9, r.decay, r.radius, size.iw / size.ih);
-            draw(m.rays, plan.raysA);
-            // The march is jittered against banding; a soft pass takes the jitter's grain back out.
-            m.soft.uniforms.tMap.value = plan.raysA.texture;
-            m.soft.uniforms.uTexel.value.set(1 / plan.raysA.width, 1 / plan.raysA.height);
-            draw(m.soft, plan.raysB);
-          }
-        }
-        if (plan.streak) {
-          draw(m.streakCut, plan.streakA);
-          m.streakBlur.uniforms.tMap.value = plan.streakA.texture;
-          draw(m.streakBlur, plan.streakB);
-          m.streakBlur.uniforms.tMap.value = plan.streakB.texture;
-          draw(m.streakBlur, plan.streakA);
-        }
-        for (let k = n - 2; k >= 0; k--) {
-          const u = (k === 0 ? m.top : m.up).uniforms;
-          const deepest = k === n - 2;
-          u.tLow.value = (deepest ? down[k + 1] : up[k + 1]).texture;
-          u.tHigh.value = down[k].texture;
-          u.uTexel.value.set(1 / down[k + 1].width, 1 / down[k + 1].height);
-          u.uLow.value.copy(deepest ? share[k + 1] : _one);
-          u.uHigh.value.copy(share[k]);
-          draw(k === 0 ? m.top : m.up, up[k]);
-        }
-        if (glow.out !== up[0]) {
-          m.soft.uniforms.tMap.value = up[0].texture;
-          m.soft.uniforms.uTexel.value.set(1 / up[0].width, 1 / up[0].height);
-          draw(m.soft, glow.out);
-        }
-      }
-
-      const c = m.composite.uniforms;
-      const tone = look.tonemap ?? renderer.toneMapping;
-      const focus = look.dof && look.dof.focus != null ? look.dof.focus : live.focus ?? Math.hypot(camera.position.x, camera.position.z);
-      if (plan.depth) c.uClip.value.set(camera.near, camera.far);
-      if (plan.dof) {
-        const d = look.dof;
-        m.dofPre.uniforms.uClip.value.set(camera.near, camera.far);
-        m.dofPre.uniforms.uDof.value.set(focus, 1 / d.range, d.bokeh);
-        draw(m.dofPre, plan.dofA);
-        m.dofBlur.uniforms.tMap.value = plan.dofA.texture;
-        draw(m.dofBlur, plan.dofB);
-        // A soft pass hides the gather's sampling pattern.
-        m.soft.uniforms.tMap.value = plan.dofB.texture;
-        m.soft.uniforms.uTexel.value.set(1 / plan.dofB.width, 1 / plan.dofB.height);
-        draw(m.soft, plan.dofA);
-        c.uDof.value.set(focus, 1 / d.range, d.maxBlur * unit / 2);
-      }
-      if (plan.heat) {
-        const h = look.heat;
-        c.uHeat.value.set(h.y0, h.y1, live.t * h.speed * 2.2, h.behind === true ? focus + 1 : h.behind ?? 0);
-      }
-      c.uToneMap.value = tone;
-      // Exposure belongs to the tone curve; a picture shown as it is only takes the user's
-      // brightness and the fade.
-      c.toneMappingExposure.value = (tone === NONE ? 1 : look.exposure ?? renderer.toneMappingExposure) * user.brightness * live.fade;
-      c.uBloom.value = live.bloom * GLOW_GAIN;
-      c.uJitter.value = jitter;
-      draw(m.composite, plan.ldr);
-
-      if (plan.ldr) {
-        const last = (plan.second ? m.present : m.display).uniforms;
-        last.uLens.value.x = live.fringe * Math.min(size.w, size.h) / 1080;
-        last.uLens.value.w = jitter;
-        last.uSeed.value = Math.floor(live.t * 24) % 4096;
-        if (plan.first) draw(m.display, plan.aaOut);
-        if (plan.second) draw(m.present, null);
-      }
+      // The full way, a render() per pass: until it has put the triangle on the GPU, on a frame
+      // that rebuilt the chain, and with --view=nobatch (to compare against the batch).
+      const full = !batch.ready || fresh || debug.has('nobatch');
+      if (full) {
+        passes();
+        batch.ready = true;
+      } else batched();
 
       renderer.setRenderTarget(null);
       renderer.autoClear = autoClear;

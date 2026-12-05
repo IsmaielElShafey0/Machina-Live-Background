@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application
+        android:name=".MachinaApp"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -32,9 +33,12 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
-        <!-- The live wallpaper: a world behind the home screen and on the lock screen. -->
+        <!-- The live wallpaper: a world behind the home screen and on the lock screen. In a process
+             of its own, so that the app closing, or its page's process ending, does not take the
+             wallpaper with it (Android puts its default wallpaper back when that keeps happening). -->
         <service
             android:name=".MachinaWallpaperService"
+            android:process=":wallpaper"
             android:label="@string/app_name"
             android:permission="android.permission.BIND_WALLPAPER"
             android:exported="true">
@@ -45,6 +49,14 @@
                 android:name="android.service.wallpaper"
                 android:resource="@xml/machina_wallpaper" />
         </service>
+
+        <!-- No notification listener here, and none may be added. One would let the lock screen's
+             music pill name the song another player plays, but Google Play Protect refuses to
+             install an APK from a file when its manifest declares one: "App blocked to protect
+             your device", with no way to install anyway (1.3.4 on a realme 12 Pro+). The same
+             goes for an accessibility service and for reading SMS. The service lives in
+             src/titles, for a build made with -PsongTitles (app/build.gradle). Without it the
+             pill presses the phone's media keys (MediaRemote). -->
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -68,11 +80,22 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- "Still picture": the world as the home or lock screen's wallpaper, on phones where a live
+         wallpaper does not stay. -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
+    <!-- Android's own "let this app always run in the background?" question, asked from the
+         wallpaper card: a live wallpaper has to stay while the app is closed. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Lock screen mode: "Display over other apps", which the user turns on in the phone's
+         settings. With it Machina's screen may come up by itself when the phone locks
+         (LockMode); no window is ever drawn over another app. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.software.live_wallpaper" android:required="false" />
 
-    <!-- "Set as wallpaper" opens the system's wallpaper picker. -->
+    <!-- "Set as wallpaper" opens the system's wallpaper picker: whichever of these the phone has
+         (MachinaPlugin.setWallpaper tries them in turn). -->
     <queries>
         <intent>
             <action android:name="android.service.wallpaper.CHANGE_LIVE_WALLPAPER" />
@@ -80,6 +103,11 @@
         <intent>
             <action android:name="android.service.wallpaper.LIVE_WALLPAPER_CHOOSER" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.SET_WALLPAPER" />
+        </intent>
+        <package android:name="com.android.wallpaper.livepicker" />
+        <package android:name="com.google.android.apps.wallpaper" />
     </queries>
     <!-- WebGL 2 runs on OpenGL ES 3. -->
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
